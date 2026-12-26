@@ -31,7 +31,7 @@ jobs:
           vp run prepare:native
           grep -F 'platforms: [.iOS("17.5")]' .nitro/app/Package.swift
           log="$RUNNER_TEMP/build.log"
-          xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath .nitro/build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build > "$log" 2>&1 || { grep -E 'error:|ndefined symbol|duplicate symbol' "$log" | sort -u | head -30 | cut -c1-480; tail -20 "$log" | cut -c1-480; exit 1; }
+          xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath .nitro/build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build > "$log" 2>&1 || { grep -E 'error:|ndefined symbol|duplicate symbol' "$log" | sort -u | head -30 | cut -c1-480; grep -n -A25 'Build failed with\|Could not resolve\|^error' "$log" | head -60 | cut -c1-480; tail -20 "$log" | cut -c1-480; exit 1; }
           grep -E 'BUILD SUCCEEDED' "$log"
           app=.nitro/build/Build/Products/Debug-iphoneos/ReactNitro.app
           test -d "$app"; du -sh "$app"
