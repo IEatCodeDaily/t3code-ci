@@ -63,7 +63,10 @@ export const make = Effect.fn("IrohHost.make")(function* (
 
   const serve = Effect.fn("IrohHost.serve")(
     function* (relayUrls: ReadonlyArray<string>) {
-      yield* SubscriptionRef.set(state, { status: "starting" });
+      // A retry stays "failed" until it works, so the reason does not blink on and off.
+      yield* SubscriptionRef.update(state, (current): State =>
+        current.status === "failed" ? current : { status: "starting" },
+      );
       const secretKey = yield* secrets
         .getOrCreateRandom("iroh-host-key", 32)
         .pipe(Effect.orElseSucceed(() => null));
@@ -75,20 +78,27 @@ export const make = Effect.fn("IrohHost.make")(function* (
           ingressPort = undefined;
         }),
       );
-      const host = yield* Effect.acquireRelease(
+      let opening: ReturnType<typeof hostIroh> | undefined;
+      // Added first: an endpoint still opening at that point closes itself once it arrives.
+      yield* Effect.addFinalizer(() =>
         Effect.tryPromise({
-          try: () => start({ target, secretKey, relayUrls }),
+          try: async () => {
+            const opened = await opening?.catch(() => undefined);
+            await opened?.close();
+          },
           catch: (cause) => new IrohEndpointError({ cause }),
-        }),
-        (host) =>
-          Effect.tryPromise({
-            try: () => host.close(),
-            catch: (cause) => new IrohEndpointError({ cause }),
-          }).pipe(
-            Effect.timeout("5 seconds"),
-            Effect.catch(() => Effect.logWarning("Could not close iroh host")),
-          ),
+        }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.catch(() => Effect.logWarning("Could not close iroh host")),
+        ),
       );
+      const host = yield* Effect.tryPromise({
+        try: () => {
+          opening = start({ target, secretKey, relayUrls });
+          return opening;
+        },
+        catch: (cause) => new IrohEndpointError({ cause }),
+      }).pipe(Effect.timeout("30 seconds"));
       // The native endpoint learns its relay after binding and can change it on network transitions.
       yield* Stream.tick("1 second").pipe(
         Stream.mapEffect(() =>
@@ -119,7 +129,11 @@ export const make = Effect.fn("IrohHost.make")(function* (
   yield* ServerActivation.forkParked(
     Effect.gen(function* () {
       const changes = yield* settings.subscribeChanges;
-      yield* Stream.concat(Stream.succeed(undefined), Stream.as(changes, undefined)).pipe(
+      // A settings file that stops being readable sends no change, so it is also checked on a timer.
+      yield* Stream.concat(
+        Stream.succeed(undefined),
+        Stream.merge(Stream.as(changes, undefined), Stream.tick("5 seconds")),
+      ).pipe(
         Stream.mapEffect(() => settings.getSettings.pipe(Effect.orElseSucceed(() => null))),
         Stream.map((value) => {
           if (value === null) return null;
