@@ -5,68 +5,42 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: smoke-${{ github.ref }}
+  group: nitroswift-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  swift-http:
+  nitro-ios:
     runs-on: macos-26
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Swift loopback smoke and iPhone binary delta
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/mobile-nitro... --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+      - name: Generate T3Platform and select Swift 6.4
         shell: bash
+        working-directory: apps/mobile-nitro
         run: |
-          core="$PWD/apps/mobile/modules/t3-iroh/ios/IrohForwards.swift"
-          cd "$RUNNER_TEMP"
-          curl --retry 3 -fsSL https://github.com/n0-computer/iroh-ffi/releases/download/v2.0.0/IrohLib.xcframework.zip -o iroh.zip
-          echo '7efda4522c6a8b527a3a9f98520b0dedadde132f601947aa9c7d2bf16acf17ad  iroh.zip' | shasum -a256 -c -
-          unzip -q iroh.zip
-          curl --retry 3 -fsSL https://raw.githubusercontent.com/n0-computer/iroh-ffi/v2.0.0/IrohLib/Sources/IrohLib/IrohLib.swift -o IrohLib.swift
-          echo '05af0d13067edd5cc12ccc6cc6c72d81720b841388e84a88402c544460cf90c3  IrohLib.swift' | shasum -a256 -c -
-          cp "$core" Smoke.swift; echo >> Smoke.swift
-          cat >> Smoke.swift <<'SWIFT'
-          @main struct Smoke {
-            static func main() async throws {
-              let server = try await Endpoint.bind(options: EndpointOptions(preset: presetMinimal(), alpns: [Data("t3code/http/1".utf8)]))
-              let forward = try Forward(address: server.addr(), relays: [])
-              guard let port = try await forward.port(hint: nil) else { fatalError("no listener") }
-              let serve = Task {
-                let incoming = await server.acceptNext()!
-                let conn = try await incoming.accept().connect()
-                let bi = try await conn.acceptBi()
-                let bytes = try await bi.recv().read(sizeLimit: 8192)
-                precondition(String(decoding: bytes, as: UTF8.self).hasPrefix("GET /check HTTP/1.1"))
-                try await bi.send().writeAll(buf: Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK".utf8))
-                try await bi.send().finish()
-                _ = await conn.closed()
-              }
-              let url = URL(string: "http://127.0.0.1:\(port)/check")!
-              let (data, _) = try await URLSession.shared.data(from: url)
-              precondition(data == Data("OK".utf8))
-              await forward.networkChange()
-              await forward.close()
-              try await server.close()
-              try await serve.value
-              print("macOS loopback HTTP over iroh OK")
-            }
-          }
-          SWIFT
-          for arch in ios-arm64 macos-arm64; do
-            args=(-target arm64-apple-macos14.5 -parse-as-library -Osize -I Iroh.xcframework/$arch/Headers -I .)
-            if [[ "$arch" == ios-arm64 ]]; then args+=(-target arm64-apple-ios18.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)"); fi
-            swiftc "${args[@]}" -module-name IrohLib -emit-module -emit-object IrohLib.swift -o IrohLib.o
-            libs=(IrohLib.o Iroh.xcframework/$arch/libiroh_ffi.a -framework Network -framework SystemConfiguration -lresolv -Xlinker -dead_strip)
-            if [[ "$arch" == ios-arm64 ]]; then
-              echo 'import Foundation; @main struct Demo { static func main() async throws { print(CommandLine.arguments.count) } }' > Empty.swift
-              echo 'import Foundation; @main struct Demo { static func main() async throws { let f = IrohForwards(); _ = try await f.start(CommandLine.arguments[1], "", []); await f.networkChange(); await f.destroy() } }' > Using.swift
-              swiftc "${args[@]}" Empty.swift -o Empty
-              swiftc "${args[@]}" "$core" Using.swift "${libs[@]}" -o Using
-              strip -S -x Empty Using
-              wc -c Empty Using
-            else
-              swiftc "${args[@]}" Smoke.swift "${libs[@]}" -framework CoreWLAN -o Smoke
-              perl -e 'alarm 45; exec "./Smoke"'
-            fi
-          done
+          vp run prepare:native
+          if [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app
+          else
+            cd "$RUNNER_TEMP"
+            curl --retry 3 -fsSL https://download.swift.org/swift-6.4.4-release/xcode/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-osx.pkg -o swift.pkg
+            pkgutil --check-signature swift.pkg
+            sudo installer -pkg swift.pkg -target /
+            echo /Library/Developer/Toolchains/swift-6.4.4-RELEASE.xctoolchain/usr/bin >> "$GITHUB_PATH"
+          fi
+      - name: Compile Nitro T3Platform for iOS Simulator
+        shell: bash
+        working-directory: apps/mobile-nitro/.nitro/native/app-t3platform
+        run: |
+          swift --version
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          export SDKROOT="$sdk"
+          swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator --target T3Platform -j 4 > "$RUNNER_TEMP/log" 2>&1 || { tail -90 "$RUNNER_TEMP/log" | cut -c1-500; exit 1; }
+          tail -10 "$RUNNER_TEMP/log"
+          find .build -name 'IrohForwards.swift.o' -print | grep 'IrohForwards.swift.o'
