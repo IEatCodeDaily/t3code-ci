@@ -74,11 +74,6 @@ const layerConnectivity = Connectivity.layer({
       }),
       (stop) => Effect.sync(stop),
     ).pipe(Effect.asVoid),
-  ).pipe(
-    // A move through offline is no path change, and iroh does not notice it by itself on Android.
-    Stream.tap((status) =>
-      status === "online" && irohGateway ? irohGateway.networkChange : Effect.void,
-    ),
   ),
 });
 
@@ -145,12 +140,24 @@ const layerWakeups = Wakeups.layer({
       ),
     ],
     { concurrency: "unbounded" },
-  ).pipe(
-    Stream.tap((event) =>
-      event === "credentials-changed" || !irohGateway ? Effect.void : irohGateway.networkChange,
-    ),
   ),
 });
+
+/** Without this iroh keeps its old network paths, on Android above all. */
+const layerIrohNetworkChanges = Layer.effectDiscard(
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      if (!irohGateway) return [];
+      return [
+        onNetworkPathChange(irohGateway.networkChange),
+        onAppStateChange((state) => {
+          if (state === "active") irohGateway.networkChange();
+        }),
+      ];
+    }),
+    (stops) => Effect.sync(() => stops.forEach((stop) => stop())),
+  ),
+);
 
 const layerCapabilities = Layer.succeedContext(
   Context.make(
@@ -240,6 +247,7 @@ const layerPlatformConnectionSource = Layer.succeed(
 export const layer = Layer.mergeAll(
   layerConnectivity,
   layerWakeups,
+  layerIrohNetworkChanges,
   layerCapabilities,
   layerPlatformConnectionSource,
   EnvironmentCache.layer,

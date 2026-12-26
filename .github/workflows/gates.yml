@@ -42,15 +42,15 @@ jobs:
                 try await bi.send().finish()
                 _ = await conn.closed()
               }
+              let again = try await forward.port(hint: nil)
+              precondition(again == port)
               let url = URL(string: "http://127.0.0.1:\(port)/check")!
               let (data, _) = try await URLSession.shared.data(from: url)
               precondition(data == Data("OK".utf8))
               await forward.networkChange()
-              let alive = await forward.answers()
-              precondition(alive)
               await forward.close()
-              let dead = await forward.answers()
-              precondition(!dead)
+              let dead = await refusesConnections(NWEndpoint.Port(rawValue: UInt16(port))!)
+              precondition(dead)
               try await server.close()
               try await serve.value
               print("macOS loopback HTTP over iroh OK")

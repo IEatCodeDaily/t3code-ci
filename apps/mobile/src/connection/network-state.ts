@@ -39,11 +39,7 @@ function networkStatusFromState(state: Network.NetworkState): NetworkStatus {
   return "unknown";
 }
 
-/** `onOnline` runs before connections hear that the device is online. */
-export function createMobileNetworkState(
-  adapter: MobileNetworkAdapter,
-  onOnline: Effect.Effect<void> = Effect.void,
-) {
+export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
   let order = 0;
   let latestResolved: {
     readonly order: number;
@@ -255,7 +251,7 @@ export function createMobileNetworkState(
         ),
         (unsubscribe) => Effect.sync(unsubscribe),
       ).pipe(Effect.asVoid),
-    ).pipe(Stream.tap((status) => (status === "online" ? onOnline : Effect.void))),
+    ),
   });
 
   /** Wake connections on network path changes; online/offline misses Wi-Fi-to-cellular moves. */
