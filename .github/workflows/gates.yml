@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: nitroswift-${{ github.ref }}
+  group: nitroroot-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   nitro-ios:
@@ -25,6 +25,9 @@ jobs:
         working-directory: apps/mobile-nitro
         run: |
           vp run prepare:native
+          grep -F 'platforms: [.iOS("17.5")]' .nitro/app/Package.swift
+          grep -F 'T3Platform' .nitro/app/Package.swift
+          ls -d /Applications/Xcode*.app
           if [ -d /Applications/Xcode_27.1.app ]; then
             sudo xcode-select -s /Applications/Xcode_27.1.app
           else
@@ -32,15 +35,19 @@ jobs:
             curl --retry 3 -fsSL https://download.swift.org/swift-6.4.4-release/xcode/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-osx.pkg -o swift.pkg
             pkgutil --check-signature swift.pkg
             sudo installer -pkg swift.pkg -target /
-            echo /Library/Developer/Toolchains/swift-6.4.4-RELEASE.xctoolchain/usr/bin >> "$GITHUB_PATH"
+            toolchain=$(ls -d /Library/Developer/Toolchains/swift-6.4.4*.xctoolchain | head -1)
+            test -x "$toolchain/usr/bin/swift"
+            echo "$toolchain/usr/bin" >> "$GITHUB_PATH"
           fi
       - name: Compile Nitro T3Platform for iOS Simulator
         shell: bash
-        working-directory: apps/mobile-nitro/.nitro/native/app-t3platform
+        working-directory: apps/mobile-nitro/.nitro/app
         run: |
-          swift --version
+          swift --version; xcodebuild -version
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          export SDKROOT="$sdk"
-          swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator --target T3Platform -j 4 > "$RUNNER_TEMP/log" 2>&1 || { tail -90 "$RUNNER_TEMP/log" | cut -c1-500; exit 1; }
+          pwd; swift package dump-package | grep -E '17.5|T3Platform'
+          swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator --target T3Platform -j 4 > "$RUNNER_TEMP/log" 2>&1 || { grep -m 18 'error:' "$RUNNER_TEMP/log" | cut -c1-500 || true; tail -25 "$RUNNER_TEMP/log" | cut -c1-500; exit 1; }
           tail -10 "$RUNNER_TEMP/log"
+          swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator --target NitroUIApp -j 4 > "$RUNNER_TEMP/root" 2>&1 || { grep -m 12 'error:' "$RUNNER_TEMP/root" | cut -c1-500 || true; tail -25 "$RUNNER_TEMP/root" | cut -c1-500; exit 1; }
+          tail -8 "$RUNNER_TEMP/root"
           find .build -name 'IrohForwards.swift.o' -print | grep 'IrohForwards.swift.o'
