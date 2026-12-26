@@ -44,6 +44,19 @@ const CLERK_TOKEN_TIMEOUT = "15 seconds";
 const networkStatus = (path: NetworkPath) =>
   path.status === "online" || path.status === "offline" ? path.status : "unknown";
 
+const device = t3Platform();
+const irohGateway = makeMobileIrohGateway(
+  typeof device.startIroh === "function"
+    ? {
+        start: (id, relay, relays) => device.startIroh(id, relay, relays),
+        networkChange: () => device.changeIrohNetwork(),
+        stop: (id) => device.stopIroh(id),
+      }
+    : null,
+  // Android's address is LOCAL_HOST in IrohForwards.kt, which says why.
+  Platform.OS === "android" ? "127.0.0.2" : "127.0.0.1",
+);
+
 const layerConnectivity = Connectivity.layer({
   status: Effect.sync(() => networkStatus(currentNetworkPath())),
   changes: Stream.callback((queue) =>
@@ -117,17 +130,6 @@ const applicationActiveChanges = Stream.callback<
   ).pipe(Effect.asVoid),
 );
 
-const device = t3Platform();
-const irohGateway = makeMobileIrohGateway(
-  typeof device.startIroh === "function"
-    ? {
-        start: (id, relay, relays) => device.startIroh(id, relay, relays),
-        networkChange: () => device.changeIrohNetwork(),
-        stop: (id) => device.stopIroh(id),
-      }
-    : null,
-);
-
 const layerWakeups = Wakeups.layer({
   changes: Stream.mergeAll(
     [
@@ -138,12 +140,24 @@ const layerWakeups = Wakeups.layer({
       ),
     ],
     { concurrency: "unbounded" },
-  ).pipe(
-    Stream.tap((event) =>
-      event === "credentials-changed" || !irohGateway ? Effect.void : irohGateway.networkChange,
-    ),
   ),
 });
+
+/** Without this iroh keeps its old network paths, on Android above all. */
+const layerIrohNetworkChanges = Layer.effectDiscard(
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      if (!irohGateway) return [];
+      return [
+        onNetworkPathChange(irohGateway.networkChange),
+        onAppStateChange((state) => {
+          if (state === "active") irohGateway.networkChange();
+        }),
+      ];
+    }),
+    (stops) => Effect.sync(() => stops.forEach((stop) => stop())),
+  ),
+);
 
 const layerCapabilities = Layer.succeedContext(
   Context.make(
@@ -233,6 +247,7 @@ const layerPlatformConnectionSource = Layer.succeed(
 export const layer = Layer.mergeAll(
   layerConnectivity,
   layerWakeups,
+  layerIrohNetworkChanges,
   layerCapabilities,
   layerPlatformConnectionSource,
   EnvironmentCache.layer,

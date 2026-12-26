@@ -52,6 +52,8 @@ export const make = Effect.fn("IrohHost.make")(function* (
   const state = yield* SubscriptionRef.make<State>({ status: "off" });
   let ingressPort: number | undefined;
   let warned: string | undefined;
+  // Neither timeout below stops the native call, and two endpoints must not share one key.
+  let closing = false;
   const failed = Effect.fnUntraced(function* (
     reason: Extract<State, { status: "failed" }>["reason"],
   ) {
@@ -71,6 +73,7 @@ export const make = Effect.fn("IrohHost.make")(function* (
         .getOrCreateRandom("iroh-host-key", 32)
         .pipe(Effect.orElseSucceed(() => null));
       if (secretKey?.byteLength !== 32) return yield* failed("key");
+      if (closing) return yield* failed("bind");
       const target = yield* Ingress.listen(server);
       ingressPort = target.port;
       yield* Effect.addFinalizer(() =>
@@ -82,9 +85,16 @@ export const make = Effect.fn("IrohHost.make")(function* (
       // Added first: an endpoint still opening at that point closes itself once it arrives.
       yield* Effect.addFinalizer(() =>
         Effect.tryPromise({
-          try: async () => {
-            const opened = await opening?.catch(() => undefined);
-            await opened?.close();
+          try: () => {
+            closing = true;
+            return Promise.resolve(
+              opening?.then(
+                (opened) => opened.close(),
+                () => undefined,
+              ),
+            ).finally(() => {
+              closing = false;
+            });
           },
           catch: (cause) => new IrohEndpointError({ cause }),
         }).pipe(
