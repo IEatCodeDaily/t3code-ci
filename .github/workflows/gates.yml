@@ -32,7 +32,20 @@ jobs:
           scheme=$(basename "$ws" .xcworkspace)
           echo "App scheme $scheme"
           log="$RUNNER_TEMP/build.log"
-          xcodebuild -workspace "$ws" -scheme "$scheme" -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -jobs 4 build > "$log" 2>&1 || { grep -m 25 'error:' "$log" | cut -c1-460 || true; tail -18 "$log" | cut -c1-460; exit 1; }
-          grep -E 'BUILD SUCCEEDED|Ld .*app/|Compile.*VTTerminalViewport.swift|Compile.*IrohForwards.swift' "$log" | cut -c1-320 | tail -24
-          find "$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | grep .app
-          grep -E "header|export" ios/Pods/Target\ Support\ Files/T3Iroh/T3Iroh.modulemap
+          rc=0
+          xcodebuild -workspace "$ws" -scheme "$scheme" -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -jobs 4 build > "$log" 2>&1 || rc=$?
+          grep -E 'header|export' "ios/Pods/Target Support Files/T3Iroh/T3Iroh.modulemap" || true
+          # Say whether the code linked even when a later step fails.
+          app=$(find "$RUNNER_TEMP/build/Build/Products/Debug-iphoneos" -maxdepth 1 -name '*.app' | head -1); echo "app: $app"
+          for f in "$app/$scheme" "$app/$scheme.debug.dylib"; do
+            [ -f "$f" ] || continue
+            nm "$f" 2>/dev/null > "$RUNNER_TEMP/syms" || true
+            echo "$(basename "$f"): iroh $(grep -c iroh_ffi "$RUNNER_TEMP/syms" || true) ghostty $(grep -c ghostty_ "$RUNNER_TEMP/syms" || true)"
+          done
+          if [ $rc -ne 0 ]; then
+            grep -E 'error:|ndefined symbol|duplicate symbol' "$log" | sort -u | head -25 | cut -c1-460 || true
+            grep -n -B12 'Distill failed' "$log" | head -40 | cut -c1-460 || true
+            grep -A6 'build commands failed' "$log" | cut -c1-460 || true
+            exit $rc
+          fi
+          grep 'BUILD SUCCEEDED' "$log"
