@@ -8,9 +8,49 @@ concurrency:
   group: nitroroot-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  refresh:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify Ghostty refresh
+        shell: bash
+        run: |
+          bash apps/mobile/modules/t3-terminal/scripts/vendor-libghostty-vt-ios.sh
+          git diff --exit-code --stat
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'Ghostty regenerated: clean'
+  expo-ios:
+    runs-on: macos-26
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/mobile-nitro... --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+      - name: Build Expo app through CocoaPods
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          export APP_VARIANT=development EXPO_NO_GIT_STATUS=1 SKIP_BUNDLING=1
+          node_modules/.bin/expo prebuild --platform ios --no-install
+          (cd ios && pod install)
+          ws=$(ls -d ios/*.xcworkspace | head -1)
+          scheme=$(basename "$ws" .xcworkspace)
+          echo "App scheme $scheme"
+          log="$RUNNER_TEMP/build.log"
+          xcodebuild -workspace "$ws" -scheme "$scheme" -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -jobs 4 build > "$log" 2>&1 || { grep -m 25 'error:' "$log" | cut -c1-460 || true; tail -18 "$log" | cut -c1-460; exit 1; }
+          grep -E 'BUILD SUCCEEDED|Ld .*app/|Compile.*VTTerminalViewport.swift|Compile.*IrohForwards.swift' "$log" | cut -c1-320 | tail -24
+          find "$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | grep .app
   nitro-ios:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -39,26 +79,27 @@ jobs:
             test -x "$toolchain/usr/bin/swift"
             echo "$toolchain/usr/bin" >> "$GITHUB_PATH"
           fi
-      - name: Compile Nitro T3Platform for iOS Simulator
-        shell: bash
+      - name: Compile both targets from generated root and build NitroUIApp
         working-directory: apps/mobile-nitro/.nitro/app
+        shell: bash
         run: |
           swift --version; xcodebuild -version
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          pwd; swift package dump-package | grep -E '17.5|T3Platform'
           toolroot=$(dirname "$(dirname "$(which swift)")")
-          test -f "$toolroot/include/swift/bridging"
           export CPLUS_INCLUDE_PATH="$toolroot/include"
-          swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator -Xcc "-I$toolroot/include" --target T3Platform -j 4 > "$RUNNER_TEMP/log" 2>&1 || { grep -m 18 'error:' "$RUNNER_TEMP/log" | cut -c1-500 || true; tail -25 "$RUNNER_TEMP/log" | cut -c1-500; exit 1; }
-          grep -F 'Build complete!' "$RUNNER_TEMP/log"
-          find .build -iname '*IrohForwards*' -o -iname '*HybridT3Platform*'
-          grep -E 'IrohForwards|HybridT3Platform' "$RUNNER_TEMP/log" | cut -c1-240 | tail -10 || true
-      - name: Build generated NitroUIApp
+          swift package dump-package | grep -E '17.5|T3Platform|T3Terminal'
+          for target in T3TerminalCore T3Platform NitroUIApp; do
+            log="$RUNNER_TEMP/$target"
+            swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator -Xcc "-I$toolroot/include" --target "$target" -j 4 > "$log" 2>&1 || { grep -m 15 'error:' "$log" | cut -c1-490 || true; tail -20 "$log" | cut -c1-490; exit 1; }
+            grep 'Build complete!' "$log"
+            find .build -name 'IrohForwards.o' -o -name 'VTTerminalViewport.o' -o -name 'NitroUIApp.o'
+          done
+      - name: Link the iOS app
+        working-directory: apps/mobile-nitro
         shell: bash
-        working-directory: apps/mobile-nitro/.nitro/app
         run: |
-          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          toolroot=$(dirname "$(dirname "$(which swift)")")
-          export CPLUS_INCLUDE_PATH="$toolroot/include"
-          swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator -Xcc "-I$toolroot/include" --target NitroUIApp -j 4 > "$RUNNER_TEMP/root" 2>&1 || { grep -m 12 'error:' "$RUNNER_TEMP/root" | cut -c1-500 || true; tail -25 "$RUNNER_TEMP/root" | cut -c1-500; exit 1; }
-          tail -8 "$RUNNER_TEMP/root"
+          export CPLUS_INCLUDE_PATH="$(dirname "$(dirname "$(which swift)")")/include"
+          log="$RUNNER_TEMP/link"
+          xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath .nitro/build CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -jobs 4 build > "$log" 2>&1 || { grep -m 20 'error:' "$log" | cut -c1-480 || true; tail -18 "$log" | cut -c1-480; exit 1; }
+          grep -E 'BUILD SUCCEEDED|Ld .*app/' "$log" | cut -c1-360
+          test -d .nitro/build/Build/Products/Debug-iphonesimulator/ReactNitro.app

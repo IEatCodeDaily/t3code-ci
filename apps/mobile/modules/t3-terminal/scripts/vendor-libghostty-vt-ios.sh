@@ -15,5 +15,13 @@ unzip -q "${scratch}/ghostty.zip" 'ghostty-vt.xcframework/*' -d "$scratch"
 framework="${scratch}/ghostty-vt.xcframework"
 rm -r "${framework}/macos-arm64_x86_64"
 /usr/libexec/PlistBuddy -c 'Delete :AvailableLibraries:0' "${framework}/Info.plist"
+# Static XCFrameworks share one include/ directory. iroh-ffi puts its module map at the top.
+for slice in "$framework"/*/; do
+  headers="${slice}Headers"
+  map="$headers/module.modulemap"
+  grep -Fxq '    umbrella header "ghostty/vt.h"' "$map"
+  sed 's|ghostty/vt\.h|vt.h|' "$map" > "$headers/ghostty/module.modulemap"
+  rm "$map"
+done
 mkdir -p "${module_dir}/Vendor/libghostty-vt"
 rsync -a --delete "${framework}/" "${module_dir}/Vendor/libghostty-vt/ghostty-vt.xcframework/"

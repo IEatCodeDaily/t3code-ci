@@ -1,0 +1,4 @@
+module GhosttyVt {
+    umbrella header "vt.h"
+    export *
+}
