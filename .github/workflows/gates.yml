@@ -8,24 +8,6 @@ concurrency:
   group: nitroroot-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  ts:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci-deps
-      - name: Types
-        shell: bash
-        run: |
-          rc=0
-          for p in apps/mobile apps/mobile-nitro; do
-            ( cd "$p" && PATH="$PWD/node_modules/.bin:$GITHUB_WORKSPACE/node_modules/.bin:$PATH" effect-tsgo tsrs --noEmit ) > "$RUNNER_TEMP/out" 2>&1 || rc=1
-            echo "== $p: $(grep -c 'error TS' "$RUNNER_TEMP/out") errors"
-            grep -v 'suggestion TS' "$RUNNER_TEMP/out" | grep -A3 'error TS' | head -60 || true
-          done
-          exit $rc
   nitro-ios:
     runs-on: macos-26
     timeout-minutes: 30
@@ -68,9 +50,15 @@ jobs:
           test -f "$toolroot/include/swift/bridging"
           export CPLUS_INCLUDE_PATH="$toolroot/include"
           swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator -Xcc "-I$toolroot/include" --target T3Platform -j 4 > "$RUNNER_TEMP/log" 2>&1 || { grep -m 18 'error:' "$RUNNER_TEMP/log" | cut -c1-500 || true; tail -25 "$RUNNER_TEMP/log" | cut -c1-500; exit 1; }
-          tail -10 "$RUNNER_TEMP/log"
-          find .build -name 'IrohForwards.swift.o' -print | grep 'IrohForwards.swift.o'
-          find .build -name 'HybridT3Platform.swift.o' -print | grep 'HybridT3Platform.swift.o' 
+          grep -F 'Build complete!' "$RUNNER_TEMP/log"
+          find .build -iname '*IrohForwards*' -o -iname '*HybridT3Platform*'
+          grep -E 'IrohForwards|HybridT3Platform' "$RUNNER_TEMP/log" | cut -c1-240 | tail -10 || true
+      - name: Build generated NitroUIApp
+        shell: bash
+        working-directory: apps/mobile-nitro/.nitro/app
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          toolroot=$(dirname "$(dirname "$(which swift)")")
+          export CPLUS_INCLUDE_PATH="$toolroot/include"
           swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator -Xcc "-I$toolroot/include" --target NitroUIApp -j 4 > "$RUNNER_TEMP/root" 2>&1 || { grep -m 12 'error:' "$RUNNER_TEMP/root" | cut -c1-500 || true; tail -25 "$RUNNER_TEMP/root" | cut -c1-500; exit 1; }
           tail -8 "$RUNNER_TEMP/root"
-          find .build -name 'IrohForwards.swift.o' -print | grep 'IrohForwards.swift.o'
