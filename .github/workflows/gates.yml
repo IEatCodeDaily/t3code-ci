@@ -3,6 +3,7 @@ on:
   push:
     branches: ["ci/**"]
 permissions:
+  actions: read
   contents: write
 concurrency:
   group: cli-${{ github.ref }}
@@ -17,6 +18,7 @@ env:
   T3CODE_TELEMETRY_CHANNEL: dev
 jobs:
   cli:
+    name: Build Linux x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -32,6 +34,21 @@ jobs:
       - run: vp run build:desktop:bundle
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+      - name: The desktop bundle loads iroh from beside itself
+        run: |
+          grep -noE '.{0,80}requireIroh = .{0,120}' apps/desktop/dist-electron/main.cjs
+          ! grep -nE 'requireIroh = .*import\.meta' apps/desktop/dist-electron/main.cjs
+          cp apps/server/dist/client/.vite/manifest.json apps/server/dist/client/vite-manifest.release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+            !apps/server/dist/client/**/*.map
+            !apps/desktop/dist-electron/**/*.map
+          if-no-files-found: error
+          retention-days: 1
       - run: node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
       - run: node apps/server/scripts/cli.ts build-exe --verbose
       - name: Resource monitor
@@ -61,9 +78,40 @@ jobs:
           curl -sS -m 40 --resolve "${H%:*}:$P:127.0.0.1" "$L/.well-known/t3/environment" | jq -e '{serverVersion}'
       - name: Checksums
         run: cd release-cli && sha256sum *.tar.gz | tee SHA256SUMS && ls -la
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-linux-x64
+          path: release-cli/*.tar.gz
+          compression-level: 0
+          retention-days: 3
       - name: Publish for t3 update
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete "v$VERSION" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
           gh release create "v$VERSION" release-cli/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Unofficial test build with iroh ($VERSION)" --notes "Unofficial test build of the feat/iroh-transport branch. Not a T3 Code release."
+  windows:
+    name: Desktop Windows x64
+    needs: [cli]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: 0.1.18-nightly.20261227.1
+      ref: ${{ github.sha }}
+      release_channel: nightly
+      relay_client_tracing: false
+      clerk_publishable_key: pk_live_Y2xlcmsudDMuY29kZXMk
+      clerk_jwt_template: t3-relay
+      clerk_cli_oauth_client_id: hzxSgY2cH10sDU2r
+      relay_url: https://relay.t3.codes
+      label: Windows x64
+      runner: ubuntu-24.04
+      verify_runner: windows-2025
+      platform: win
+      target: nsis
+      arch: x64
+      rust_target: x86_64-pc-windows-msvc
+      resource_key: win32-x64
+      cli_archive: true
