@@ -1,0 +1,69 @@
+name: T3 CLI archive with iroh
+on:
+  push:
+    branches: ["ci/**"]
+permissions:
+  contents: write
+concurrency:
+  group: cli-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  VERSION: 0.1.18-nightly.20261227.1
+  # Public client values, as every released build carries them.
+  T3CODE_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsudDMuY29kZXMk
+  T3CODE_CLERK_JWT_TEMPLATE: t3-relay
+  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: hzxSgY2cH10sDU2r
+  T3CODE_RELAY_URL: https://relay.t3.codes
+  T3CODE_TELEMETRY_CHANNEL: dev
+jobs:
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -yq patchelf libatomic1
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+      - run: node scripts/update-release-package-versions.ts "$VERSION"
+      - run: vp run build:desktop:bundle
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+      - run: node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
+      - run: node apps/server/scripts/cli.ts build-exe --verbose
+      - name: Resource monitor
+        run: |
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/rm/linux-x64"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$RUNNER_TEMP/rm/linux-x64/"
+      - run: node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" --resource-monitor-dir "$RUNNER_TEMP/rm" --output-dir release-cli
+      - run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$VERSION"
+      - name: Reach the packaged server over iroh
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/x" "$RUNNER_TEMP/home/userdata"
+          tar -xzf release-cli/*.tar.gz -C "$RUNNER_TEMP/x"
+          T3=$(find "$RUNNER_TEMP/x" -maxdepth 2 -type f -name t3)
+          "$T3" --version
+          export T3CODE_HOME="$RUNNER_TEMP/home" T3CODE_NO_BROWSER=1
+          echo '{"irohEnabled":true}' > "$T3CODE_HOME/userdata/settings.json"
+          "$T3" serve --base-dir "$T3CODE_HOME" --port 43773 --host 127.0.0.1 > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 90); do grep -q irohUrl "$T3CODE_HOME/userdata/server-runtime.json" 2>/dev/null && break; sleep 1; done
+          URL=$(jq -r .irohUrl "$T3CODE_HOME/userdata/server-runtime.json")
+          echo "host address: ${URL:0:24}..."
+          "$T3" iroh connect "$URL" > "$RUNNER_TEMP/connect.log" 2>&1 &
+          for _ in $(seq 60); do L=$(grep -oE "http://[0-9a-f]{16}\.localhost:[0-9]+" "$RUNNER_TEMP/connect.log" | head -1 || true); [ -n "$L" ] && break; sleep 1; done
+          echo "local forward: $L"
+          P=${L##*:}; H=${L#http://}
+          curl -sS -m 40 --resolve "${H%:*}:$P:127.0.0.1" "$L/.well-known/t3/environment" | jq -e '{serverVersion}'
+      - name: Checksums
+        run: cd release-cli && sha256sum *.tar.gz | tee SHA256SUMS && ls -la
+      - name: Publish for t3 update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "v$VERSION" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "v$VERSION" release-cli/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Unofficial test build with iroh ($VERSION)" --notes "Unofficial test build of the feat/iroh-transport branch. Not a T3 Code release."
