@@ -1,0 +1,60 @@
+name: Mobile iroh gates
+on:
+  push:
+    branches: ["ci/**"]
+permissions:
+  contents: read
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [mobile]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/${{ matrix.app }}... --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build
+        shell: bash
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          export APP_VARIANT=preview EXPO_NO_GIT_STATUS=1 T3CODE_MOBILE_UPDATES_ENABLED=0
+          if [[ -d Modules/T3Platform ]]; then
+            vp run prepare:native
+            targets=(:runtime:compileDebugKotlin)
+          else
+            node_modules/.bin/expo prebuild --platform android --no-install
+            grep -i minify android/gradle.properties
+            grep -A1 -i "expo.modules.updates.ENABLED" android/app/src/main/AndroidManifest.xml
+            targets=(:app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64)
+          fi
+          cd android; log="$RUNNER_TEMP/gradle.log"
+          ./gradlew "${targets[@]}" --no-daemon --max-workers=3 -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g" --console=plain > "$log" 2>&1 || { grep -nE "ERROR|Missing class|^e: |What went wrong|error:" "$log" | head -40 | cut -c1-400; tail -30 "$log" | cut -c1-400; exit 1; }
+          grep -E "minifyReleaseWithR8|BUILD SUCCESSFUL|compileDebugKotlin$" "$log" | tail -5
+          for apk in $(find . -name "*-release*.apk"); do ls -la "$apk"; unzip -l "$apk" | grep -iE "iroh|jnidispatch"; done
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" | grep -E "Signer|DN|SHA-256" | head -4
+          "$tools/aapt2" dump badging "$apk" | grep -E "^package|application-label:|native-code|[sS]dkVersion"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t3code-iroh-apk
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 3
+          if-no-files-found: error
