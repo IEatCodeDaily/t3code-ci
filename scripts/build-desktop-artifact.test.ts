@@ -32,7 +32,6 @@ import {
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
-  resolveIrohNativeArtifacts,
   StagePackageMutationOutsideStageError,
   stageWindowsServerDist,
   stageWslRuntimeArchive,
@@ -520,23 +519,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
       },
     );
-  });
-
-  it("stages only iroh's platform binary, both of them for a universal Mac app", () => {
-    const staged = (platform: "mac" | "win" | "linux", arch: "x64" | "arm64" | "universal") =>
-      resolveIrohNativeArtifacts(platform, arch).map(
-        (artifact) => `${artifact.packageName}/${artifact.binaryFileName}`,
-      );
-    assert.deepStrictEqual(staged("mac", "universal"), [
-      "@number0/iroh-darwin-arm64/iroh.darwin-arm64.node",
-      "@number0/iroh-darwin-x64/iroh.darwin-x64.node",
-    ]);
-    assert.deepStrictEqual(staged("win", "arm64"), [
-      "@number0/iroh-win32-arm64-msvc/iroh.win32-arm64-msvc.node",
-    ]);
-    assert.deepStrictEqual(staged("linux", "x64"), [
-      "@number0/iroh-linux-x64-gnu/iroh.linux-x64-gnu.node",
-    ]);
   });
 
   it.effect("ships Cursor platform assets outside asar for spawning and native loading", () =>

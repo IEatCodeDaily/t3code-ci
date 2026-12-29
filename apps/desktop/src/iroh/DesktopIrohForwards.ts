@@ -28,9 +28,7 @@ export class DesktopIrohResolveError extends Schema.TaggedError<DesktopIrohResol
       case "invalid":
         return "Not an iroh address.";
       case "unreachable":
-        return `Could not open a route over iroh: ${
-          this.cause instanceof Error ? this.cause.message : String(this.cause)
-        }`;
+        return "The local connection could not be opened.";
     }
   }
 }

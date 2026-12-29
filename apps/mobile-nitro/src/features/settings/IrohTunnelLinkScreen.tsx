@@ -50,7 +50,9 @@ export function IrohTunnelLinkScreen() {
     (candidate) => candidate.environmentId === environmentId,
   )?.label;
   const address = irohTunnelAddress(access.presentation?.serverConfig ?? null);
-  const unavailable = pairingLinkUnavailableMessage(access, m);
+  const unavailable =
+    pairingLinkUnavailableMessage(access, m) ??
+    (address === null ? m(msg("Not available on this environment")) : null);
   const [link, setLink] = useState<{ readonly url: string; readonly expiresAt: string } | null>(
     null,
   );

@@ -390,6 +390,8 @@ export function AddEnvironmentDialog({
       return;
     }
     setSavedBackendHost(value);
+    // Its field is hidden here, so a code from the link before this one must not stay.
+    if (isIrohMode) setSavedBackendPairingCode("");
   };
   const renderConnectionModeCard = (input: {
     readonly mode: SavedBackendMode;

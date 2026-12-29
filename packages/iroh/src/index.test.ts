@@ -167,7 +167,7 @@ it("bounds what a peer can open before signing in", async () => {
   expect(open).toBe(256);
 });
 
-it("frees a slot once the server hangs up, even if the peer never closes its side", async () => {
+it("frees a slot once the server hangs up, but bounds the sides a peer never closes", async () => {
   await using stack = new AsyncDisposableStack();
   const server = NodeNet.createServer((socket) => {
     socket.on("error", () => {});
@@ -178,17 +178,22 @@ it("frees a slot once the server hangs up, even if the peer never closes its sid
   const connect = await peerOf(stack, server);
 
   const held = [];
-  // 300 in total, more than the 256 the host allows at once.
-  for (let index = 0; index < 5; index++) {
+  let answered = 0;
+  // 600 in total. The host serves 256 at once, and keeps 512 that the peer has not closed.
+  for (let index = 0; index < 10; index++) {
     const connection = await connect();
     for (let count = 0; count < 60; count++) {
       const stream = await connection.openBi();
-      await stream.send.writeAll(new Uint8Array([71]));
-      expect(Buffer.from(await stream.recv.read(1)).toString()).toBe("x");
+      await stream.send.writeAll(new Uint8Array([71])).catch(() => {});
+      const answer = await stream.recv.read(1).catch(() => null);
+      if (answer !== null && Buffer.from(answer).toString() === "x") answered += 1;
       held.push(stream);
     }
   }
-  expect(held).toHaveLength(300);
+  expect(held).toHaveLength(600);
+  // A side that happens to finish gives its place back, so a few more than 512 can be served.
+  expect(answered).toBeGreaterThanOrEqual(512);
+  expect(answered).toBeLessThan(600);
 });
 
 it("drops a peer that stays idle, but not one with a request open", async () => {

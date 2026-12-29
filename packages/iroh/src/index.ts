@@ -15,6 +15,8 @@ const MAX_STREAMS_PER_CONNECTION = 64;
 // socket. ponytail: shared by all peers, so a flood can block iroh but not the rest of the server.
 const MAX_HOST_CONNECTIONS = 64;
 const MAX_HOST_STREAMS = 256;
+// A peer that never closes its side leaves a 64 KiB read pending after its socket is gone.
+const MAX_HOST_PIPES = 2 * MAX_HOST_STREAMS;
 const DIAL_TIMEOUT_MS = 20_000;
 // A connection carrying nothing still holds a slot. Clients dial again on their next request.
 const IDLE_CONNECTION_MS = 60_000;
@@ -142,6 +144,7 @@ export async function hostIroh(
   const endpoint = await bindEndpoint(options, true);
   let connections = 0;
   let streams = 0;
+  let pipes = 0;
   let accepting = true;
 
   const serve = async (connection: Connection) => {
@@ -155,11 +158,16 @@ export async function hostIroh(
     try {
       for (;;) {
         const stream = await connection.acceptBi();
-        if (streams >= MAX_HOST_STREAMS || own >= MAX_STREAMS_PER_CONNECTION) {
+        if (
+          streams >= MAX_HOST_STREAMS ||
+          pipes >= MAX_HOST_PIPES ||
+          own >= MAX_STREAMS_PER_CONNECTION
+        ) {
           void Promise.allSettled([stream.send.reset(0n), stream.recv.stop(0n)]);
           continue;
         }
         streams += 1;
+        pipes += 1;
         own += 1;
         clearTimeout(idle);
         const socket = NodeNet.connect({ ...options.target, allowHalfOpen: true, noDelay: true });
@@ -170,7 +178,9 @@ export async function hostIroh(
           own -= 1;
           if (own === 0 && connection.closeReason() === null) idle = closeWhenIdle();
         });
-        void pipe(socket, stream, { closeAfterUpload: true });
+        void pipe(socket, stream, { closeAfterUpload: true }).finally(() => {
+          pipes -= 1;
+        });
       }
     } finally {
       clearTimeout(idle);
