@@ -93,7 +93,11 @@ export const make = Effect.fn("desktop.iroh.make")(function* (
       concurrency: "unbounded",
     });
   });
-  yield* Effect.addFinalizer(() => closeAll);
+  let closed = false;
+  yield* Effect.addFinalizer(() => {
+    closed = true;
+    return closeAll;
+  });
 
   // A forward that cannot take a network change is not usable afterwards, so the next resolve rebuilds it.
   yield* powerMonitor.onSimpleEvent("resume", () => {
@@ -105,6 +109,7 @@ export const make = Effect.fn("desktop.iroh.make")(function* (
   // Checks the live and pending maps in one synchronous step, so a caller that was loading the addon
   // while another finished opening joins that forward instead of opening a second one.
   const open = (origin: string, address: IrohAddress): Promise<IrohForward> => {
+    if (closed) return Promise.reject(new Error("The app is closing."));
     const live = usable(origin);
     if (live !== undefined) return Promise.resolve(live);
     const pending = openings.get(origin);
