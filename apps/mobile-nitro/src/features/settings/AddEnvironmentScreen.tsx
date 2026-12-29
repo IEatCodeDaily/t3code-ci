@@ -62,6 +62,7 @@ export function AddEnvironmentScreen() {
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   const [link, setLink] = useState("");
+  const [linkKey, setLinkKey] = useState(0);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -81,11 +82,18 @@ export function AddEnvironmentScreen() {
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
+  // The link field must not show one machine while Add connects to another.
+  const clearLink = () => {
+    if (link === "") return;
+    setLink("");
+    setLinkKey((key) => key + 1);
+  };
   // A second link over the open form replaces its params; refill from it.
   if (linkedPairingUrl !== prefilledFrom) {
     setPrefilledFrom(linkedPairingUrl);
     if (linkedPairingUrl !== "") {
       fill(parsePairingUrl(linkedPairingUrl));
+      clearLink();
       setError(null);
     }
   }
@@ -98,6 +106,7 @@ export function AddEnvironmentScreen() {
     // An earlier link's code belongs to another machine. Once it is gone, typing is not interrupted.
     else if (code !== "" && parseIrohUrl(value) !== null) fill(pairing);
     else setHost(value);
+    clearLink();
     setError(null);
   };
 
@@ -127,6 +136,7 @@ export function AddEnvironmentScreen() {
     if (scannerPaused) return;
     try {
       fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
+      clearLink();
       setScannerPaused(true);
       setError(null);
     } catch (scanError) {
@@ -351,7 +361,7 @@ export function AddEnvironmentScreen() {
             }}
           >
             <FieldRow
-              key="iroh-link"
+              key={`iroh-link:${linkKey}`}
               label={m(msg("Link"))}
               placeholder={m(msg("Paste the iroh tunnel link"))}
               defaultValue={link}
