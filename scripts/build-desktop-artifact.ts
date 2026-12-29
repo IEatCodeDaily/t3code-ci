@@ -1582,7 +1582,7 @@ export function resolveKeyringNativeArtifacts(
 }
 
 /** iroh is a napi package too; Linux AppImages target glibc, so no musl variant ships. */
-export function resolveIrohNativeArtifacts(
+function resolveIrohNativeArtifacts(
   platform: typeof BuildPlatform.Type,
   arch: typeof BuildArch.Type,
 ): readonly ClerkPasskeyNativeArtifact[] {
