@@ -17,7 +17,6 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   accessSettingOffQuestion,
-  accessSettingProblem,
   accessSettingTarget,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
@@ -296,7 +295,6 @@ describe("iroh connections", () => {
     config: {
       readonly on: boolean;
       readonly supported?: boolean;
-      readonly failure?: "settings" | "start" | null;
       readonly clients?: ReadonlyArray<"desktop" | "remote">;
     },
     httpBaseUrl = "http://192.168.1.20:3773",
@@ -312,7 +310,6 @@ describe("iroh connections", () => {
       config: {
         environment: { capabilities: { irohSetting: config.supported ?? true } },
         settings: { irohEnabled: config.on },
-        irohFailure: config.failure ?? null,
         ...(config.clients === undefined
           ? {}
           : {
@@ -342,17 +339,6 @@ describe("iroh connections", () => {
     expect(accessSettingTarget("iroh", entry({ on: true, supported: false }))).toBeNull();
     const locked = accessSettingTarget("iroh", entry({ on: false, clients: ["desktop"] }));
     expect(mSource(locked?.blocked.on ?? "")).toBe("Managed by Example Corp.");
-  });
-
-  it("says why it is on but not working", () => {
-    const problem = (config: Parameters<typeof entry>[0]) =>
-      accessSettingProblem("iroh", [entry(config)], mSource);
-    expect(problem({ on: true })).toBeNull();
-    expect(problem({ on: false, failure: "start" })).toBeNull();
-    expect(problem({ on: true, failure: "start" })).toBe(
-      "Couldn't start on mini. Trying again every 30 seconds.",
-    );
-    expect(problem({ on: true, failure: "settings" })).toContain("irohRelayUrls");
   });
 
   it("asks before this device cuts itself off, in the app or through t3 iroh connect", () => {

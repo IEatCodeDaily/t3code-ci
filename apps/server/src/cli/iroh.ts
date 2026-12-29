@@ -83,6 +83,12 @@ export const startIrohForward = Effect.fn("iroh.startForward")(function* (input:
   const probed = yield* probeEnvironmentDescriptor(
     `http://127.0.0.1:${forward.port}`,
     FIRST_ANSWER_TIMEOUT,
+  ).pipe(
+    // The probe's own limit ends at the response headers.
+    Effect.timeoutOrElse({
+      duration: FIRST_ANSWER_TIMEOUT,
+      orElse: () => Effect.succeed({ _tag: "unreachable" } as const),
+    }),
   );
   if (probed._tag !== "descriptor") {
     return yield* new CliError.UserError({
