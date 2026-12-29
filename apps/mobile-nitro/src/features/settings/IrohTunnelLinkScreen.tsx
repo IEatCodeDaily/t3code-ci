@@ -116,13 +116,13 @@ export function IrohTunnelLinkScreen() {
         {m(msg("On the other machine, open T3 Code, choose Add environment, and paste this link."))}
       </Text>
       {shown === null ? (
-        unavailable === null ? (
+        unavailable !== null ? (
+          <Note>{unavailable}</Note>
+        ) : minting ? (
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Creating the link…"))}
           </Text>
-        ) : (
-          <Note>{unavailable}</Note>
-        )
+        ) : null
       ) : (
         <View layout={{ gap: 8 }}>
           {label === undefined ? null : (
