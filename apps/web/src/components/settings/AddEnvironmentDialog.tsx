@@ -382,16 +382,22 @@ export function AddEnvironmentDialog({
     }
   };
 
-  const handleSavedBackendHostChange = (value: string) => {
+  // A pasted pairing URL fills both fields, whichever one it lands in.
+  const fillFromPairingUrl = (value: string): boolean => {
     const parsedPairingUrl = parsePairingUrlFields(value);
-    if (parsedPairingUrl) {
-      setSavedBackendHost(parsedPairingUrl.host);
-      setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
-      return;
-    }
+    if (!parsedPairingUrl) return false;
+    setSavedBackendHost(parsedPairingUrl.host);
+    setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
+    return true;
+  };
+  const handleSavedBackendHostChange = (value: string) => {
+    if (fillFromPairingUrl(value)) return;
     setSavedBackendHost(value);
     // The iroh card hides the code, so one from an earlier link must not stay for this machine.
     if (parseIrohUrl(value) !== null) setSavedBackendPairingCode("");
+  };
+  const handleSavedBackendPairingCodeChange = (value: string) => {
+    if (!fillFromPairingUrl(value)) setSavedBackendPairingCode(value);
   };
   const renderConnectionModeCard = (input: {
     readonly mode: SavedBackendMode;
@@ -462,7 +468,7 @@ export function AddEnvironmentDialog({
             <Input
               data-broadcast-field
               value={savedBackendPairingCode}
-              onChange={(event) => setSavedBackendPairingCode(event.target.value)}
+              onChange={(event) => handleSavedBackendPairingCodeChange(event.target.value)}
               placeholder={gt`PAIRCODE`}
               disabled={isAddingSavedBackend}
               spellCheck={false}
