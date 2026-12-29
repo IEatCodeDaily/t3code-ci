@@ -1,0 +1,41 @@
+name: Pull request checks
+on:
+  push:
+    branches: ["ci/**"]
+permissions:
+  contents: read
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-ci-deps
+      - run: vp run --filter @t3tools/desktop ensure:electron
+      - if: ${{ !cancelled() }}
+        run: vp run i18n:check
+      - if: ${{ !cancelled() }}
+        run: vp run knip:check
+      - if: ${{ !cancelled() }}
+        run: vpr check
+        env: { NODE_OPTIONS: --max-old-space-size=12288 }
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [t3, "@t3tools/client-runtime", "@t3tools/web", "@t3tools/desktop", "@t3tools/mobile", "@t3tools/mobile-nitro", "@t3tools/shared", "@t3tools/contracts", "@t3tools/iroh", "@t3tools/scripts"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libsecret-1-dev pkg-config
+      - uses: ./.github/actions/setup-ci-deps
+      - run: vp run --filter @t3tools/desktop ensure:electron
+      - if: matrix.pkg == '@t3tools/web'
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - run: vp run --filter "${{ matrix.pkg }}" test
