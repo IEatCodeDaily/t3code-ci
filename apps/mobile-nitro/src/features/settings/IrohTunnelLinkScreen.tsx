@@ -18,7 +18,7 @@ import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -56,7 +56,15 @@ export function IrohTunnelLinkScreen() {
   const [link, setLink] = useState<{ readonly url: string; readonly expiresAt: string } | null>(
     null,
   );
+  const shown = unavailable === null ? link : null;
   const [minting, setMinting] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Counts the "New link" presses, which run the mint again.
   const [attempt, setAttempt] = useState(0);
   // Reads 0 while the sheet is covered, when nothing shows the time left.
@@ -74,6 +82,7 @@ export function IrohTunnelLinkScreen() {
       { environmentId, input: { label: m(msg("Iroh tunnel")), scopes } },
       { reportFailure: false },
     );
+    if (!mountedRef.current) return;
     setMinting(false);
     if (result._tag === "Success") {
       const { credential, expiresAt } = result.value;
@@ -106,7 +115,7 @@ export function IrohTunnelLinkScreen() {
       <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={0}>
         {m(msg("On the other machine, open T3 Code, choose Add environment, and paste this link."))}
       </Text>
-      {link === null ? (
+      {shown === null ? (
         unavailable === null ? (
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Creating the link…"))}
@@ -123,9 +132,9 @@ export function IrohTunnelLinkScreen() {
           )}
           {/* Read-only, so the text can be selected; a new link remounts the field. */}
           <TextInput
-            key={link.url}
+            key={shown.url}
             multiline
-            defaultValue={link.url}
+            defaultValue={shown.url}
             onBeforeTextChange={(edit) => edit.text}
             layout={{ minHeight: 72, padding: 14, borderWidth: 1 }}
             style={{
@@ -137,23 +146,23 @@ export function IrohTunnelLinkScreen() {
           <Text fontSize={12} color={theme.muted}>
             {clockMs === 0
               ? ""
-              : formatExpiresInLabel(link.expiresAt, toServerClock(environmentId, clockMs), m)}
+              : formatExpiresInLabel(shown.expiresAt, toServerClock(environmentId, clockMs), m)}
           </Text>
         </View>
       )}
       <GroupedSection separated>
-        {link === null ? null : (
+        {shown === null ? null : (
           <ActionRow
             icon="doc.on.doc"
             title={m(msg("Copy link"))}
-            onPress={() => copyText(link.url)}
+            onPress={() => copyText(shown.url)}
           />
         )}
-        {link === null ? null : (
+        {shown === null ? null : (
           <ActionRow
             icon="square.and.arrow.up"
             title={m(msg({ context: "verb, opens the system share sheet" })`Share link`)}
-            onPress={() => shareUrl(link.url)}
+            onPress={() => shareUrl(shown.url)}
           />
         )}
         {unavailable === null ? (
