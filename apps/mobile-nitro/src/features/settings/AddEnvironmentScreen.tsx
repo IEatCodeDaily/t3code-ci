@@ -95,8 +95,8 @@ export function AddEnvironmentScreen() {
     const pasted = value.length - host.length > 1;
     const pairing = parsePairingUrl(value);
     if (pasted && pairing.code) fill(pairing);
-    // An earlier link's code belongs to another machine.
-    else if (pasted && parseIrohUrl(value) !== null) fill({ host: value, code: "" });
+    // An earlier link's code belongs to another machine. Once it is gone, typing is not interrupted.
+    else if (code !== "" && parseIrohUrl(value) !== null) fill(pairing);
     else setHost(value);
     setError(null);
   };
