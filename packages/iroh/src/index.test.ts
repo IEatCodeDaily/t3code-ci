@@ -5,7 +5,7 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";
 
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { forwardIroh, hostIroh, T3_IROH_ALPN } from "./index.ts";
 
@@ -35,6 +35,10 @@ async function setup(stack: AsyncDisposableStack) {
   });
 
   const { port } = server.address() as NodeNet.AddressInfo;
+  return { forward: await forwardTo(stack, port), aborted: aborted.promise };
+}
+
+async function forwardTo(stack: AsyncDisposableStack, port: number) {
   const host = await hostIroh({ offline: true, target: { host: "127.0.0.1", port } });
   stack.defer(() => host.close());
   const { endpointId, directAddresses = [] } = host.address();
@@ -46,7 +50,7 @@ async function setup(stack: AsyncDisposableStack) {
     },
   });
   stack.defer(() => forward.close());
-  return { forward, aborted: aborted.promise };
+  return forward;
 }
 
 it("carries parallel requests and large bodies in both directions", async () => {
@@ -89,6 +93,26 @@ it("stops the host's response when the client leaves mid-download", async () => 
   socket.pause();
   socket.destroy();
   await aborted;
+});
+
+it("delivers an answer the server gives before the upload ends", async () => {
+  await using stack = new AsyncDisposableStack();
+  const server = NodeNet.createServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", () => socket.end(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  stack.defer(() => void server.close());
+  const { port } = server.address() as NodeNet.AddressInfo;
+  const forward = await forwardTo(stack, port);
+
+  const socket = NodeNet.connect(forward.port, "127.0.0.1");
+  const upload = NodeStream.Readable.from(endless());
+  upload.pipe(socket);
+  let received = 0;
+  for await (const chunk of socket) received += (chunk as Buffer).length;
+  upload.destroy();
+  expect(received).toBe(body.length);
 });
 
 /** Dials the host without the forwarder, as a stranger's own client would. */
@@ -165,4 +189,30 @@ it("frees a slot once the server hangs up, even if the peer never closes its sid
     }
   }
   expect(held).toHaveLength(300);
+});
+
+it("drops a peer that stays idle, but not one with a request open", async () => {
+  await using stack = new AsyncDisposableStack();
+  const accepted = Promise.withResolvers<NodeNet.Socket>();
+  const server = NodeNet.createServer((socket) => {
+    socket.on("error", () => {});
+    accepted.resolve(socket);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  stack.defer(() => void server.close());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  stack.defer(() => void vi.useRealTimers());
+  const connection = await (await peerOf(stack, server))();
+  const stream = await connection.openBi();
+  await stream.send.writeAll(new Uint8Array([71]));
+  const socket = await accepted.promise;
+
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  socket.write("x");
+  expect(Buffer.from(await stream.recv.read(1)).toString()).toBe("x");
+
+  socket.end();
+  await vi.waitUntil(() => vi.getTimerCount() === 1);
+  await vi.advanceTimersByTimeAsync(60_000);
+  await connection.closed();
 });

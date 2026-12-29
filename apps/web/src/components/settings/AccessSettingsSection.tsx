@@ -27,7 +27,7 @@ import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { cloudLinkCommands } from "../../cloud/linkEnvironmentAtoms";
 import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
@@ -55,6 +55,7 @@ import { Switch } from "../ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { accessEnvironmentsAtom } from "./accessEnvironments";
+import { IrohTunnelLinks } from "./IrohTunnelLink";
 import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -117,6 +118,7 @@ export function IrohSettingRow({ environmentId }: { readonly environmentId: Envi
       title={setting(SEARCH_IDS.iroh).title}
       description={m(IROH_DESCRIPTION)}
       settings={[entry]}
+      action={<IrohTunnelLinks environments={[entry]} />}
     />
   );
 }
@@ -142,80 +144,82 @@ export function AccessSettingsSection() {
   };
   return (
     <>
-      <SettingsSection
-        id={ACCESS_SETTINGS_SECTION_ID}
-        title={gt`Settings`}
-        description={gt`A change applies to every environment that is connected and allows it.`}
-      >
-        {ACCESS_SETTINGS.map(({ id }) => {
-          const { title } = setting(SEARCH_IDS[id]);
-          const presence = accessSettingPresence(id, settings);
-          if (presence === "hidden") return null;
-          if (id !== "approval" && id !== "iroh" && id !== "preview" && !signedIn) {
-            return id === "tunnel" ? (
-              <SettingsRow
-                key={id}
-                title={title}
-                description={descriptions[id]}
-                control={<SignInButton />}
-              />
-            ) : null;
-          }
-          return (
-            <AccessSwitch
-              key={id}
-              id={id}
-              title={title}
-              description={presence === "checking" ? gt`Checking…` : descriptions[id]}
-              settings={settings}
-            />
-          );
-        })}
-        {tunnelProblems(settings, m).map(({ environmentId, label, message, helpUrl }) => (
-          <SettingsRow
-            key={environmentId}
-            title={gt`Tunnel not working`}
-            description={label}
-            status={
-              <span className="block whitespace-pre-line text-destructive">
-                {message}{" "}
-                <a
-                  href={helpUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-2"
-                >
-                  <T>More info</T>
-                </a>
-              </span>
+      {environments.length === 0 ? null : (
+        <SettingsSection
+          id={ACCESS_SETTINGS_SECTION_ID}
+          title={gt`Settings`}
+          description={gt`A change applies to every environment that is connected and allows it.`}
+        >
+          {ACCESS_SETTINGS.map(({ id }) => {
+            const { title } = setting(SEARCH_IDS[id]);
+            const presence = accessSettingPresence(id, settings);
+            if (presence === "hidden") return null;
+            if (id !== "approval" && id !== "iroh" && id !== "preview" && !signedIn) {
+              return id === "tunnel" ? (
+                <SettingsRow
+                  key={id}
+                  title={title}
+                  description={descriptions[id]}
+                  control={<SignInButton />}
+                />
+              ) : null;
             }
-          />
-        ))}
-        {settings.map(({ environment: { environmentId, label }, linkFailure }) =>
-          linkFailure === null ? null : (
+            return (
+              <AccessSwitch
+                key={id}
+                id={id}
+                title={title}
+                description={presence === "checking" ? gt`Checking…` : descriptions[id]}
+                settings={settings}
+                action={id === "iroh" ? <IrohTunnelLinks environments={settings} /> : undefined}
+              />
+            );
+          })}
+          {tunnelProblems(settings, m).map(({ environmentId, label, message, helpUrl }) => (
             <SettingsRow
               key={environmentId}
-              title={gt`Couldn't check T3 Connect`}
+              title={gt`Tunnel not working`}
               description={label}
               status={
-                <span className="block text-destructive">
-                  {errorDisplayMessage(linkFailure.error, m) ?? gt`The environment request failed.`}
+                <span className="block whitespace-pre-line text-destructive">
+                  {message}{" "}
+                  <a
+                    href={helpUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline underline-offset-2"
+                  >
+                    <T>More info</T>
+                  </a>
                 </span>
               }
-              control={
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={linkFailure.retrying}
-                  onClick={() => refreshLink(environmentId)}
-                >
-                  {linkFailure.retrying ? gt`Checking…` : gt`Try again`}
-                </Button>
-              }
             />
-          ),
-        )}
-        {environments.length === 0 ? null : (
+          ))}
+          {settings.map(({ environment: { environmentId, label }, linkFailure }) =>
+            linkFailure === null ? null : (
+              <SettingsRow
+                key={environmentId}
+                title={gt`Couldn't check T3 Connect`}
+                description={label}
+                status={
+                  <span className="block text-destructive">
+                    {errorDisplayMessage(linkFailure.error, m) ??
+                      gt`The environment request failed.`}
+                  </span>
+                }
+                control={
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={linkFailure.retrying}
+                    onClick={() => refreshLink(environmentId)}
+                  >
+                    {linkFailure.retrying ? gt`Checking…` : gt`Try again`}
+                  </Button>
+                }
+              />
+            ),
+          )}
           <SettingsRow
             title={gt`Your permissions`}
             description={summary === null ? gt`Checking…` : m(summary)}
@@ -225,8 +229,8 @@ export function AccessSettingsSection() {
               </Button>
             }
           />
-        )}
-      </SettingsSection>
+        </SettingsSection>
+      )}
       <Dialog open={showsPermissions} onOpenChange={setShowsPermissions}>
         <DialogPopup className="max-w-2xl">
           <DialogHeader>
@@ -292,10 +296,12 @@ function AccessSwitch(props: {
   readonly title: string;
   readonly description: string;
   readonly settings: ReadonlyArray<AccessSettingsEnvironment>;
+  /** Shown beside the switch; the iroh tunnel's link lives here. */
+  readonly action?: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { id, title, settings } = props;
+  const { id, title, settings, action } = props;
   const state = scopedSwitch(
     settings.flatMap((entry) => accessSettingTarget(id, entry) ?? []),
     m,
@@ -363,6 +369,7 @@ function AccessSwitch(props: {
       }
       control={
         <div className="flex items-center gap-2">
+          {action}
           <span className="flex size-4 items-center justify-center">
             {slow ? <Spinner /> : null}
           </span>

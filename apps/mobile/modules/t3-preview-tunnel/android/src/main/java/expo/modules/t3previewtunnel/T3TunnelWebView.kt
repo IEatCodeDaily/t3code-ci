@@ -60,9 +60,15 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
     val webView = WebView(context)
     // The profile must be set before anything else touches this WebView.
     WebViewCompat.setProfile(webView, profile)
+    // Keep the themed pane visible while the tunnel connects, without recoloring unstyled pages.
+    webView.visibility = INVISIBLE
     webView.settings.javaScriptEnabled = true
     webView.settings.domStorageEnabled = true
     webView.webViewClient = object : WebViewClient() {
+      override fun onPageCommitVisible(view: WebView, url: String?) {
+        view.visibility = VISIBLE
+      }
+
       override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = report(true)
 
       override fun onPageFinished(view: WebView, url: String?) = report(false)
@@ -152,7 +158,7 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
         .addBypassRule("*")
         .removeImplicitRules()
         // Machines reached over iroh, for the app's other webviews. See IrohForwards.kt.
-        .addBypassRule("127.0.0.2")
+        .addBypassRule("127.84.3.1")
         .build()
       val set = runCatching {
         ProxyController.getInstance().setProxyOverride(config, { it.run() }, onSet)

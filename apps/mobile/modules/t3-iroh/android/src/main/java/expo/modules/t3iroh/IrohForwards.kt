@@ -8,18 +8,30 @@ import computer.iroh.EndpointId
 import computer.iroh.EndpointOptions
 import computer.iroh.IrohAndroid
 import computer.iroh.IrohException
+import computer.iroh.RecvStream
 import computer.iroh.RelayMode
+import computer.iroh.SendStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 // Not 127.0.0.1: the localhost preview proxies all other loopback traffic of every WebView, and
-// skips this address. Both apps' connection/platform.ts and tunnel webviews must match.
-private const val LOCAL_HOST = "127.0.0.2"
+// skips this address, which no dev server is likely to use. Both apps' connection/platform.ts
+// and tunnel webviews must match.
+private const val LOCAL_HOST = "127.84.3.1"
 
 class IrohForwards {
   private val lock = Mutex()
@@ -29,7 +41,11 @@ class IrohForwards {
     withContext(Dispatchers.IO) {
       try {
         IrohAndroid.installAndroidContext(context.applicationContext)
-        val key = try { EndpointId.fromString(id) } catch (_: IrohException) { return@withContext 0 }
+        val key = try {
+          EndpointId.fromString(id)
+        } catch (_: IrohException) {
+          return@withContext 0
+        }
         val address = EndpointAddr(key, relay.ifEmpty { null }, emptyList())
         lock.withLock {
           val current = forwards[id]
@@ -40,11 +56,11 @@ class IrohForwards {
           forwards.remove(id)?.close()
           val mode = if (relays.isEmpty()) null else RelayMode.customFromUrls(relays)
           val endpoint = Endpoint.bind(EndpointOptions(relayMode = mode))
-          try {
+          runCatching {
             val listener = ServerSocket(0, 32, InetAddress.getByName(LOCAL_HOST))
             forwards[id] = Forward(listener, endpoint, address)
             listener.localPort
-          } catch (error: Exception) {
+          }.getOrElse { error ->
             endpoint.shutdown()
             throw error
           }
@@ -77,9 +93,9 @@ private const val MAX_CLIENTS = 64
 private class Forward(
   val listener: ServerSocket,
   val endpoint: Endpoint,
-  @Volatile var address: EndpointAddr,
+  @Volatile var address: EndpointAddr
 ) {
-  // Each open socket blocks two threads. A limited view adds its own instead of using up the app's 64.
+  // Each open socket blocks two threads. A limited view adds its own to the app's 64.
   private val scope =
     CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2 * MAX_CLIENTS + 1))
   private val clients = ConcurrentHashMap.newKeySet<Socket>()
@@ -97,7 +113,7 @@ private class Forward(
         scope.launch {
           try {
             client.tcpNoDelay = true
-            forward(client)
+            serve(client)
           } catch (_: Exception) {
             // A failed dial or stream is a closed TCP connection, not a failed listener.
           }
@@ -120,7 +136,7 @@ private class Forward(
     runCatching { endpoint.shutdown() }
   }
 
-  private suspend fun forward(client: Socket) {
+  private suspend fun serve(client: Socket) {
     val opened = withTimeout(20_000) {
       dialLock.withLock {
         connection?.takeIf { it.closeReason() == null }
@@ -131,38 +147,50 @@ private class Forward(
     val send = stream.send()
     val recv = stream.recv()
     var finished = false
-    try {
+    runCatching {
       coroutineScope {
         launch {
-          try {
-            val output = client.getOutputStream()
-            while (true) {
-              val bytes = recv.read(65536u)
-              if (bytes.isEmpty()) break
-              output.write(bytes)
-            }
-            client.shutdownOutput()
-          } catch (error: Exception) {
+          runCatching { download(recv, client) }.onFailure { error ->
             client.close() // Unblock the input read before waiting for its coroutine.
             throw error
           }
         }
-        val input = client.getInputStream()
-        val buffer = ByteArray(65536)
-        while (true) {
-          val count = input.read(buffer)
-          if (count < 0) break
-          send.writeAll(buffer.copyOf(count))
-        }
-        send.finish()
+        upload(client, send)
         finished = true
       }
-    } catch (error: Exception) {
+    }.onFailure { error ->
       withContext(NonCancellable) {
         if (!finished) runCatching { send.reset(0uL) }
         runCatching { recv.stop(0uL) }
       }
       throw error
     }
+  }
+
+  private suspend fun download(recv: RecvStream, client: Socket) {
+    val output = client.getOutputStream()
+    var bytes = recv.read(65536u)
+    while (bytes.isNotEmpty()) {
+      output.write(bytes)
+      bytes = recv.read(65536u)
+    }
+    client.shutdownOutput()
+  }
+
+  private suspend fun upload(client: Socket, send: SendStream) {
+    val input = client.getInputStream()
+    val buffer = ByteArray(65536)
+    var wanted = true
+    var count = input.read(buffer)
+    while (count >= 0) {
+      try {
+        if (wanted) send.writeAll(buffer.copyOf(count))
+      } catch (_: IrohException) {
+        // The host answered early. Read on, so the answer still gets through.
+        wanted = false
+      }
+      count = input.read(buffer)
+    }
+    if (wanted) send.finish()
   }
 }

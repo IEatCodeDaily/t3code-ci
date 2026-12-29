@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- raw TCP sockets are piped to QUIC streams, with half-close.
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";
 import * as NodeStreamPromises from "node:stream/promises";
@@ -15,6 +16,8 @@ const MAX_STREAMS_PER_CONNECTION = 64;
 const MAX_HOST_CONNECTIONS = 64;
 const MAX_HOST_STREAMS = 256;
 const DIAL_TIMEOUT_MS = 20_000;
+// A connection carrying nothing still holds a slot. Clients dial again on their next request.
+const IDLE_CONNECTION_MS = 60_000;
 
 export interface IrohEndpointOptions {
   /** 32 bytes. A host passes its saved key so its address survives restarts. */
@@ -61,10 +64,12 @@ export interface IrohForward {
 }
 
 // Loaded on first use: the native addon is about 20 MB and has no build for some platforms.
-const loadIroh = () => import("@number0/iroh");
+// The packaged `t3` executable can only `require` modules from disk, not `import` them.
+const requireIroh = NodeModule.createRequire(import.meta.url);
+const loadIroh = () => requireIroh("@number0/iroh") as typeof import("@number0/iroh");
 
 async function bindEndpoint(options: IrohEndpointOptions, accept: boolean): Promise<Endpoint> {
-  const iroh = await loadIroh();
+  const iroh = loadIroh();
   const builder = iroh.Endpoint.builder();
   if (options.offline) iroh.presetMinimal(builder);
   else iroh.presetN0(builder);
@@ -93,10 +98,18 @@ async function pipe(
   let sent = false;
   const upload = async () => {
     // The default iterator destroys the socket at end of input, which would cut off the response.
+    let wanted = true;
     for await (const chunk of socket.iterator({ destroyOnReturn: false })) {
-      await send.writeAll(chunk);
+      if (!wanted) continue;
+      try {
+        await send.writeAll(chunk);
+      } catch (cause) {
+        if (options.closeAfterUpload) throw cause;
+        // The host answered before the end of the upload. Read on, so the answer still gets through.
+        wanted = false;
+      }
     }
-    await send.finish();
+    if (wanted) await send.finish();
     sent = true;
     // An HTTP server that has closed its side reads nothing more, but the peer could hold this open.
     if (options.closeAfterUpload) {
@@ -135,22 +148,32 @@ export async function hostIroh(
     connection.setMaxConcurrentBiStreams(BigInt(MAX_STREAMS_PER_CONNECTION));
     // QUIC may already have granted a new peer more than that, so it is counted here too.
     let own = 0;
-    for (;;) {
-      const stream = await connection.acceptBi();
-      if (streams >= MAX_HOST_STREAMS || own >= MAX_STREAMS_PER_CONNECTION) {
-        void Promise.allSettled([stream.send.reset(0n), stream.recv.stop(0n)]);
-        continue;
+    const closeWhenIdle = () =>
+      // oxlint-disable-next-line effecttsgo/global-timers -- this package has no Effect runtime.
+      setTimeout(() => connection.close(0n, new Uint8Array()), IDLE_CONNECTION_MS);
+    let idle = closeWhenIdle();
+    try {
+      for (;;) {
+        const stream = await connection.acceptBi();
+        if (streams >= MAX_HOST_STREAMS || own >= MAX_STREAMS_PER_CONNECTION) {
+          void Promise.allSettled([stream.send.reset(0n), stream.recv.stop(0n)]);
+          continue;
+        }
+        streams += 1;
+        own += 1;
+        clearTimeout(idle);
+        const socket = NodeNet.connect({ ...options.target, allowHalfOpen: true, noDelay: true });
+        socket.on("error", ignoreSocketError);
+        // Not when `pipe` settles: iroh cannot stop a stream mid-read, so the peer decides when that is.
+        socket.once("close", () => {
+          streams -= 1;
+          own -= 1;
+          if (own === 0 && connection.closeReason() === null) idle = closeWhenIdle();
+        });
+        void pipe(socket, stream, { closeAfterUpload: true });
       }
-      streams += 1;
-      own += 1;
-      const socket = NodeNet.connect({ ...options.target, allowHalfOpen: true, noDelay: true });
-      socket.on("error", ignoreSocketError);
-      // Not when `pipe` settles: iroh cannot stop a stream mid-read, so the peer decides when that is.
-      socket.once("close", () => {
-        streams -= 1;
-        own -= 1;
-      });
-      void pipe(socket, stream, { closeAfterUpload: true });
+    } finally {
+      clearTimeout(idle);
     }
   };
 
@@ -217,7 +240,7 @@ export async function forwardIroh(
     readonly port?: number;
   },
 ): Promise<IrohForward> {
-  const iroh = await loadIroh();
+  const iroh = loadIroh();
   const { endpointId, relayUrl, directAddresses } = options.remote;
   const addressVia = (relay: string | undefined) =>
     new iroh.EndpointAddr(

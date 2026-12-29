@@ -152,6 +152,8 @@ export const make = Effect.fn("desktop.iroh.make")(function* (
             cause,
           }),
       });
+      // This call may have joined an opening that began with an older relay.
+      if (address.relayUrl !== undefined) forward.setRelayUrl(address.relayUrl);
       return localUrls(address, forward.port);
     }),
     closeAll,
