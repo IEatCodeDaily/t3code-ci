@@ -227,17 +227,17 @@ export function AddEnvironmentDialog({
       return;
     }
 
+    // This card has one field, so it cannot ask for the missing code separately.
+    if (isIrohMode && (parseIrohUrl(savedBackendHost) === null || !savedBackendPairingCode)) {
+      onErrorChange(gt`That isn't a whole iroh tunnel link. Copy it again on the other machine.`);
+      return;
+    }
+
     setIsAddingSavedBackend(true);
     onErrorChange(null);
     const session = savedBackendSessionRef.current;
     let remotePairingInput: ReturnType<typeof parseRemotePairingFields>;
     try {
-      // This card has one field, so it cannot ask for the missing code separately.
-      if (isIrohMode && (parseIrohUrl(savedBackendHost) === null || !savedBackendPairingCode)) {
-        throw new Error(
-          gt`That isn't a whole iroh tunnel link. Copy it again on the other machine.`,
-        );
-      }
       remotePairingInput = parseRemotePairingFields(
         {
           host: savedBackendHost,
