@@ -9,7 +9,7 @@ concurrency:
   group: cli-${{ github.ref }}
   cancel-in-progress: true
 env:
-  VERSION: 0.1.18-nightly.20261228.4
+  VERSION: 0.1.18-nightly.20261228.5
   # Public client values, as every released build carries them.
   T3CODE_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsudDMuY29kZXMk
   T3CODE_CLERK_JWT_TEMPLATE: t3-relay
@@ -98,7 +98,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/release-desktop.yml
     with:
-      version: 0.1.18-nightly.20261228.4
+      version: 0.1.18-nightly.20261228.5
       ref: ${{ github.sha }}
       release_channel: nightly
       relay_client_tracing: false
