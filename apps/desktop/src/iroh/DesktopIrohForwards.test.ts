@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -131,7 +132,7 @@ function harness(
 }
 
 const forwardsOf = (h: Harness) =>
-  DesktopIrohForwards.DesktopIrohForwards.pipe(Effect.provide(h.layer));
+  Layer.build(h.layer).pipe(Effect.map(Context.get(DesktopIrohForwards.DesktopIrohForwards)));
 
 const reasonOf = (exit: Exit.Exit<unknown, DesktopIrohForwards.DesktopIrohResolveError>) => {
   const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
@@ -207,6 +208,15 @@ describe("desktop iroh forwards", () => {
       h.release();
       assert.equal(reasonOf(yield* Fiber.join(pending)), "unreachable");
       yield* Effect.promise(() => h.opened[0]!.closed);
+    }),
+  );
+
+  it.effect("opens nothing once the app is closing", () =>
+    Effect.gen(function* () {
+      const h = harness();
+      const forwards = yield* Effect.scoped(forwardsOf(h));
+      assert.equal(reasonOf(yield* Effect.exit(forwards.resolve(address(1)))), "unreachable");
+      assert.equal(h.opened.length, 0);
     }),
   );
 

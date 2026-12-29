@@ -25,6 +25,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
+import { parseIrohUrl } from "@t3tools/shared/irohUrl";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -145,6 +146,8 @@ function PairingForm({
       setCodeInput(pairing.code);
     } else {
       setHostInput(value);
+      // An earlier link's code belongs to another machine.
+      if (parseIrohUrl(value) !== null) setCodeInput("");
     }
     clearError();
   };
