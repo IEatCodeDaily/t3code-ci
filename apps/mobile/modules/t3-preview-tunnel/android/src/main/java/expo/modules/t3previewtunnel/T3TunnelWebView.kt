@@ -158,7 +158,7 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
         .addBypassRule("*")
         .removeImplicitRules()
         // Machines reached over iroh, for the app's other webviews. See IrohForwards.kt.
-        .addBypassRule("127.0.0.2")
+        .addBypassRule("127.84.3.1")
         .build()
       val set = runCatching {
         ProxyController.getInstance().setProxyOverride(config, { it.run() }, onSet)

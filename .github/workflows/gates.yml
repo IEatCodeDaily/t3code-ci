@@ -46,4 +46,4 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { persist-credentials: false }
       - uses: ./.github/actions/setup-ci-deps
-      - run: vp test run apps/server/src/iroh apps/server/src/auth apps/server/src/environment apps/server/src/cli apps/server/src/policy apps/server/src/preview/PreviewTunnel apps/server/src/ws.test.ts apps/server/src/http.test.ts apps/server/src/serverSettings.test.ts apps/server/src/startupAccess.test.ts
+      - run: vp test run apps/server/src/iroh apps/server/src/auth apps/server/src/environment apps/server/src/cli apps/server/src/policy apps/server/src/preview/PreviewTunnel apps/server/src/ws.test.ts apps/server/src/http.test.ts apps/server/src/serverSettings.test.ts apps/server/src/startupAccess.test.ts apps/server/src/feedback

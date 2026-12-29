@@ -35,6 +35,10 @@ async function setup(stack: AsyncDisposableStack) {
   });
 
   const { port } = server.address() as NodeNet.AddressInfo;
+  return { forward: await forwardTo(stack, port), aborted: aborted.promise };
+}
+
+async function forwardTo(stack: AsyncDisposableStack, port: number) {
   const host = await hostIroh({ offline: true, target: { host: "127.0.0.1", port } });
   stack.defer(() => host.close());
   const { endpointId, directAddresses = [] } = host.address();
@@ -46,7 +50,7 @@ async function setup(stack: AsyncDisposableStack) {
     },
   });
   stack.defer(() => forward.close());
-  return { forward, aborted: aborted.promise };
+  return forward;
 }
 
 it("carries parallel requests and large bodies in both directions", async () => {
@@ -89,6 +93,26 @@ it("stops the host's response when the client leaves mid-download", async () => 
   socket.pause();
   socket.destroy();
   await aborted;
+});
+
+it("delivers an answer the server gives before the upload ends", async () => {
+  await using stack = new AsyncDisposableStack();
+  const server = NodeNet.createServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", () => socket.end(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  stack.defer(() => void server.close());
+  const { port } = server.address() as NodeNet.AddressInfo;
+  const forward = await forwardTo(stack, port);
+
+  const socket = NodeNet.connect(forward.port, "127.0.0.1");
+  const upload = NodeStream.Readable.from(endless());
+  upload.pipe(socket);
+  let received = 0;
+  for await (const chunk of socket) received += (chunk as Buffer).length;
+  upload.destroy();
+  expect(received).toBe(body.length);
 });
 
 /** Dials the host without the forwarder, as a stranger's own client would. */

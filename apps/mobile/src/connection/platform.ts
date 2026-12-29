@@ -36,7 +36,7 @@ import * as ConnectionStorage from "./storage";
 const irohGateway = makeMobileIrohGateway(
   requireOptionalNativeModule<NativeIroh>("T3Iroh"),
   // Android's address is LOCAL_HOST in IrohForwards.kt, which says why.
-  Platform.OS === "android" ? "127.0.0.2" : "127.0.0.1",
+  Platform.OS === "android" ? "127.84.3.1" : "127.0.0.1",
 );
 
 const mobileNetworkState = createMobileNetworkState({

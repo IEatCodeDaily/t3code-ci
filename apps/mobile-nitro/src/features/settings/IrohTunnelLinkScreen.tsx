@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { irohTunnelAddress } from "@t3tools/client-runtime/access-settings";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   delegatableScopes,
   pairingLinkUnavailableMessage,
@@ -132,7 +133,9 @@ export function IrohTunnelLinkScreen() {
             }}
           />
           <Text fontSize={12} color={theme.muted}>
-            {clockMs === 0 ? "" : formatExpiresInLabel(link.expiresAt, clockMs, m)}
+            {clockMs === 0
+              ? ""
+              : formatExpiresInLabel(link.expiresAt, toServerClock(environmentId, clockMs), m)}
           </Text>
         </View>
       )}

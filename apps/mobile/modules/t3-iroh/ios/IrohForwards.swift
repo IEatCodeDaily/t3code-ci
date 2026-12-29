@@ -152,13 +152,17 @@ private actor Forward {
     let send = stream.send()
     let recv = stream.recv()
     async let download: Void = downloadTo(client, from: recv)
+    var wanted = true
     do {
       while true {
-        if let data = chunk.data, !data.isEmpty { try await send.writeAll(buf: data) }
+        if wanted, let data = chunk.data, !data.isEmpty {
+          // It fails once the host has answered early. Read on, so the answer still gets through.
+          do { try await send.writeAll(buf: data) } catch { wanted = false }
+        }
         if chunk.done { break }
         chunk = try await receive(from: client)
       }
-      try await send.finish()
+      if wanted { try await send.finish() }
     } catch {
       client.cancel()
       try? await send.reset(errorCode: 0)

@@ -17,7 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as DateTime from "effect/DateTime";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Platform, ScrollView, Share, View } from "react-native";
 
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
@@ -67,17 +67,21 @@ function IrohTunnelLink({
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState<MintedLink | null>(null);
   const [minting, setMinting] = useState(false);
+  // Closing or asking again drops the answer of an earlier request.
+  const latestMint = useRef(0);
   const nowMs = useVisibleSecondClock(open && link !== null);
 
   // A link is minted each time it is shown, so what is pasted has its whole lifetime left.
   const mint = async () => {
     const scopes = pairingScopePreset("standard", delegatableScopes(session));
     if (!scopes.every((scope) => readEnvironmentScope(environmentId, scope))) return;
+    const current = ++latestMint.current;
     setMinting(true);
     const result = await createPairingCredential({
       environmentId,
       input: { label: messages(msg("Iroh tunnel")), scopes },
     });
+    if (latestMint.current !== current) return;
     setMinting(false);
     if (result._tag === "Success") {
       setLink({
@@ -117,7 +121,11 @@ function IrohTunnelLink({
           minting={minting}
           nowMs={toServerClock(environmentId, nowMs)}
           onNewLink={() => void mint()}
-          onClose={() => setOpen(false)}
+          onClose={() => {
+            latestMint.current += 1;
+            setMinting(false);
+            setOpen(false);
+          }}
         />
       ) : null}
     </>

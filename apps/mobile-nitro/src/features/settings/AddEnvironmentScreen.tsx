@@ -94,9 +94,8 @@ export function AddEnvironmentScreen() {
   };
 
   const onLinkChange = (value: string) => {
-    const pasted = value.length - link.length > 1;
-    const pairing = parsePairingUrl(value);
-    if (pasted && pairing.code) fill(pairing);
+    // Always, so Add never connects to the machine of a link that was replaced.
+    fill(parsePairingUrl(value));
     setLink(value);
     setError(null);
   };

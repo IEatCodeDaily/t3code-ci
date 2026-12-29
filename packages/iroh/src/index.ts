@@ -98,10 +98,18 @@ async function pipe(
   let sent = false;
   const upload = async () => {
     // The default iterator destroys the socket at end of input, which would cut off the response.
+    let wanted = true;
     for await (const chunk of socket.iterator({ destroyOnReturn: false })) {
-      await send.writeAll(chunk);
+      if (!wanted) continue;
+      try {
+        await send.writeAll(chunk);
+      } catch (cause) {
+        if (options.closeAfterUpload) throw cause;
+        // The host answered before the end of the upload. Read on, so the answer still gets through.
+        wanted = false;
+      }
     }
-    await send.finish();
+    if (wanted) await send.finish();
     sent = true;
     // An HTTP server that has closed its side reads nothing more, but the peer could hold this open.
     if (options.closeAfterUpload) {

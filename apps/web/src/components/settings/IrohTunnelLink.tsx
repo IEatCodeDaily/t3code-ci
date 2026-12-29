@@ -18,7 +18,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { CheckIcon, CopyIcon, LinkIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useCopyToClipboard, namedClipboardTarget } from "../../hooks/useCopyToClipboard";
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -81,6 +81,8 @@ function IrohTunnelLink({
     null,
   );
   const [minting, setMinting] = useState(false);
+  // Closing or asking again drops the answer of an earlier request.
+  const latestMint = useRef(0);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
     target: namedClipboardTarget("link"),
@@ -90,11 +92,13 @@ function IrohTunnelLink({
   const mint = async () => {
     const scopes = pairingScopePreset("standard", delegatableScopes(session.data));
     if (!scopes.every((scope) => readEnvironmentScope(environmentId, scope))) return;
+    const current = ++latestMint.current;
     setMinting(true);
     const result = await createPairingCredential({
       environmentId,
       input: { label: m(msg("Iroh tunnel")), scopes },
     });
+    if (latestMint.current !== current) return;
     if (result._tag === "Success") {
       setLink({
         url: resolveDirectPairingUrl(irohTunnelAddress(entry.config)!, result.value.credential),
@@ -116,7 +120,10 @@ function IrohTunnelLink({
   };
   const change = (next: boolean) => {
     setOpen(next);
-    if (!next) setLink(null);
+    if (next) return;
+    latestMint.current += 1;
+    setLink(null);
+    setMinting(false);
   };
   const show = () => {
     setLink(null);
