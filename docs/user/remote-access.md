@@ -32,7 +32,7 @@ Run `t3 connect request status` to check progress or `t3 connect request cancel`
 
 ### Name your environments
 
-Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `t3 environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
+Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments** (on mobile, open it and tap its name; tap its icon to change that), run `t3 environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
 
 ### Approve new devices
 
@@ -51,9 +51,9 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code learns LAN and Tailscale routes from any host that has T3 Connect or network access on. It reconnects over the route that worked last, then moves to a higher-priority route once that one is connected, so switching never interrupts your session. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code learns LAN and Tailscale routes from any host that has T3 Connect or network access on. It reconnects over the route that worked last, then moves to a higher-priority route once that one is connected, so switching never interrupts your session. Reorder or add routes in **Settings → Environments** (**Add route**). On mobile, open the environment and hold a route to drag it; tap a route for its address and to remove it.
 
-Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working within an hour if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
+Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect. During a T3 Connect outage they keep working for up to a day on a device that is still signed in to your T3 account, if the device and the machine both run a version that supports this and the machine's tunnel is up. Otherwise they stop working within an hour. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
 
 ### Tailscale HTTPS
 
@@ -67,11 +67,11 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 Iroh connects your devices without T3 Connect or a VPN, and with no limit on the number of machines. Traffic goes straight between the two devices when their networks allow it, and through a relay when they don't. It is off by default.
 
 1. On the host, turn on **Settings → Sharing & access → Iroh tunnel**, then choose **Show link** next to it and copy the link.
-2. On the other machine, open T3 Code, choose **Add environment → Iroh tunnel**, and paste the link. A machine already added through T3 Connect switches to iroh on its own once both run a version with iroh; nothing to paste.
+2. On the other machine, open T3 Code, choose **Add environment → Iroh tunnel**, and paste the link. In the mobile app, paste it under **Or paste an Iroh tunnel link** instead. A machine already added through T3 Connect switches to iroh on its own once both run a version with iroh; nothing to paste.
 
-The link expires after a few minutes; choose **Show link** again for a new one. Without the settings page, `t3 pair` on the host prints the same link as **Iroh app link**. For a browser, run `t3 iroh connect <link>` on the computer you are using and open the address it prints. Keep that command running while you use it. Safari on older versions of macOS cannot open that address; use another browser there.
+The link expires after a few minutes; choose **Show link** again for a new one. On a host without the settings page, set `"irohEnabled": true` in its `userdata/settings.json`, wait a few seconds for the tunnel to start, then run `t3 pair`, which prints the link as **Iroh app link**. For a browser, run `t3 iroh connect '<link>'` on the computer you are using, with the link inside the quotes, and open the address it prints. Keep that command running while you use it. Safari on older versions of macOS cannot open that address; use another browser there.
 
-The address alone only gets a device to the sign-in page; the link is what pairs it. Anyone who has the address can also learn this host's IP addresses while the tunnel is on, including a device you have since removed. For a new address, turn the tunnel off, delete `userdata/secrets/iroh-host-key.bin` on the host, and turn it on again. The hosted web app and phone browsers cannot use iroh, so use T3 Connect there.
+The address alone only gets a device to the sign-in page; the link is what pairs it. Anyone who has the address can also learn this host's IP addresses while the tunnel is on, including a device you have since removed. For a new address, turn the tunnel off, delete `userdata/secrets/iroh-host-key.bin` on the host, and turn it on again. Devices that reach the host only over iroh then need a new link. The hosted web app and phone browsers cannot use iroh, so use T3 Connect there.
 
 Iroh's public relays are shared and rate limited. A relay sees both devices' IP addresses and how much traffic passes, but cannot read it. To use your own, list their HTTPS addresses in `irohRelayUrls` in the host's `settings.json`.
 
