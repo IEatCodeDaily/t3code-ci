@@ -43,6 +43,7 @@ describe("mobile iroh", () => {
       expect(yield* failure).toMatchObject({
         _tag: "ConnectionTransientError",
         reason: "remote-unavailable",
+        detail: "Could not open an iroh connection.",
       });
     }),
   );

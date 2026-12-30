@@ -1,133 +1,43 @@
-name: Mobile iroh gates
+name: Nitro iOS app
 on:
   push:
     branches: ["ci/**"]
 permissions:
   contents: read
 concurrency:
-  group: native-${{ github.ref }}
+  group: nitroapp-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  swift-http:
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Swift loopback smoke and iPhone binary delta
-        shell: bash
-        run: |
-          core="$PWD/apps/mobile/modules/t3-iroh/ios/IrohForwards.swift"
-          cd "$RUNNER_TEMP"
-          curl --retry 3 -fsSL https://github.com/n0-computer/iroh-ffi/releases/download/v2.0.0/IrohLib.xcframework.zip -o iroh.zip
-          echo '7efda4522c6a8b527a3a9f98520b0dedadde132f601947aa9c7d2bf16acf17ad  iroh.zip' | shasum -a256 -c -
-          unzip -q iroh.zip
-          curl --retry 3 -fsSL https://raw.githubusercontent.com/n0-computer/iroh-ffi/v2.0.0/IrohLib/Sources/IrohLib/IrohLib.swift -o IrohLib.swift
-          echo '05af0d13067edd5cc12ccc6cc6c72d81720b841388e84a88402c544460cf90c3  IrohLib.swift' | shasum -a256 -c -
-          cp "$core" Smoke.swift; echo >> Smoke.swift
-          cat >> Smoke.swift <<'SWIFT'
-          @main struct Smoke {
-            static func main() async throws {
-              let server = try await Endpoint.bind(options: EndpointOptions(preset: presetMinimal(), alpns: [Data("t3code/http/1".utf8)]))
-              let forward = try Forward(address: server.addr(), relays: [])
-              guard let port = try await forward.port(hint: nil) else { fatalError("no listener") }
-              let serve = Task {
-                let incoming = await server.acceptNext()!
-                let conn = try await incoming.accept().connect()
-                let bi = try await conn.acceptBi()
-                let bytes = try await bi.recv().read(sizeLimit: 8192)
-                precondition(String(decoding: bytes, as: UTF8.self).hasPrefix("GET /check HTTP/1.1"))
-                try await bi.send().writeAll(buf: Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK".utf8))
-                try await bi.send().finish()
-                _ = await conn.closed()
-              }
-              let again = try await forward.port(hint: nil)
-              precondition(again == port)
-              let url = URL(string: "http://127.0.0.1:\(port)/check")!
-              let (data, _) = try await URLSession.shared.data(from: url)
-              precondition(data == Data("OK".utf8))
-              await forward.networkChange()
-              await forward.close()
-              let dead = await refusesConnections(NWEndpoint.Port(rawValue: UInt16(port))!)
-              precondition(dead)
-              try await server.close()
-              try await serve.value
-              print("macOS loopback HTTP over iroh OK")
-            }
-          }
-          SWIFT
-          for arch in ios-arm64 macos-arm64; do
-            args=(-target arm64-apple-macos14.5 -parse-as-library -Osize -I Iroh.xcframework/$arch/Headers -I .)
-            if [[ "$arch" == ios-arm64 ]]; then args+=(-target arm64-apple-ios18.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)"); fi
-            swiftc "${args[@]}" -module-name IrohLib -emit-module -emit-object IrohLib.swift -o IrohLib.o
-            libs=(IrohLib.o Iroh.xcframework/$arch/libiroh_ffi.a -framework Network -framework SystemConfiguration -lresolv -Xlinker -dead_strip)
-            if [[ "$arch" == ios-arm64 ]]; then
-              echo 'import Foundation; @main struct Demo { static func main() async throws { print(CommandLine.arguments.count) } }' > Empty.swift
-              echo 'import Foundation; @main struct Demo { static func main() async throws { let f = IrohForwards(); _ = try await f.start(CommandLine.arguments[1], "", []); await f.networkChange(); await f.destroy() } }' > Using.swift
-              swiftc "${args[@]}" Empty.swift -o Empty
-              swiftc "${args[@]}" "$core" Using.swift "${libs[@]}" -o Using
-              strip -S -x Empty Using
-              wc -c Empty Using
-            else
-              swiftc "${args[@]}" Smoke.swift "${libs[@]}" -framework CoreWLAN -o Smoke
-              perl -e 'alarm 45; exec "./Smoke"'
-            fi
-          done
   nitro-ios:
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          xcodebuild -version
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
       - uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@t3tools/mobile... --filter=@t3tools/mobile-nitro... --filter=@t3tools/scripts...
+          install-args: --filter=@t3tools/mobile-nitro... --filter=@t3tools/scripts...
           save-pnpm-store: "false"
-      - name: Generate T3Platform and select Swift 6.4
-        shell: bash
+      # The same project, scheme and device target as the TestFlight workflow, unsigned.
+      - name: Build and link the iOS app
         working-directory: apps/mobile-nitro
+        shell: bash
         run: |
           vp run prepare:native
           grep -F 'platforms: [.iOS("17.5")]' .nitro/app/Package.swift
-          grep -F 'T3Platform' .nitro/app/Package.swift
-          ls -d /Applications/Xcode*.app
-          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | tail -1 || true)
-          if [ -n "$xcode" ]; then
-            sudo xcode-select -s "$xcode"
-            dirname "$(xcrun --find swift)" >> "$GITHUB_PATH"
-          else
-            cd "$RUNNER_TEMP"
-            curl --retry 3 -fsSL https://download.swift.org/swift-6.4.4-release/xcode/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-osx.pkg -o swift.pkg
-            pkgutil --check-signature swift.pkg
-            sudo installer -pkg swift.pkg -target /
-            toolchain=$(ls -d /Library/Developer/Toolchains/swift-6.4.4*.xctoolchain | head -1)
-            test -x "$toolchain/usr/bin/swift"
-            echo "$toolchain/usr/bin" >> "$GITHUB_PATH"
-          fi
-      - name: Compile both targets from generated root and build NitroUIApp
-        working-directory: apps/mobile-nitro/.nitro/app
-        shell: bash
-        run: |
-          swift --version; xcodebuild -version
-          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          toolroot=$(dirname "$(dirname "$(which swift)")")
-          export CPLUS_INCLUDE_PATH="$toolroot/include"
-          swift package dump-package | grep -E '17.5|T3Platform|T3Terminal'
-          for target in T3TerminalCore T3Platform NitroUIApp; do
-            log="$RUNNER_TEMP/$target"
-            swift build --sdk "$sdk" --triple arm64-apple-ios17.5-simulator -Xcc "-I$toolroot/include" --target "$target" -j 4 > "$log" 2>&1 || { grep -m 15 'error:' "$log" | cut -c1-490 || true; tail -20 "$log" | cut -c1-490; exit 1; }
-            grep 'Build complete!' "$log"
-            find .build -name 'IrohForwards.o' -o -name 'VTTerminalViewport.o' -o -name 'NitroUIApp.o'
+          log="$RUNNER_TEMP/build.log"
+          xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath .nitro/build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build > "$log" 2>&1 || { grep -E 'error:|ndefined symbol|duplicate symbol' "$log" | sort -u | head -30 | cut -c1-480; grep -n -A25 'Build failed with\|Could not resolve\|^error' "$log" | head -60 | cut -c1-480; tail -20 "$log" | cut -c1-480; exit 1; }
+          grep -E 'BUILD SUCCEEDED' "$log"
+          app=.nitro/build/Build/Products/Debug-iphoneos/ReactNitro.app
+          test -d "$app"; du -sh "$app"
+          # Debug builds put the code in a separate dylib.
+          for f in "$app"/ReactNitro "$app"/ReactNitro.debug.dylib; do
+            [ -f "$f" ] || continue
+            nm "$f" 2>/dev/null > "$RUNNER_TEMP/syms" || true
+            echo "$(basename "$f"): iroh $(grep -c iroh_ffi "$RUNNER_TEMP/syms" || true) ghostty $(grep -c ghostty_ "$RUNNER_TEMP/syms" || true)"
           done
-      - name: Link the iOS app
-        working-directory: apps/mobile-nitro
-        shell: bash
-        run: |
-          export CPLUS_INCLUDE_PATH="$(dirname "$(dirname "$(which swift)")")/include"
-          log="$RUNNER_TEMP/link"
-          xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath .nitro/build CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -jobs 4 build > "$log" 2>&1 || { grep -m 20 'error:' "$log" | cut -c1-480 || true; tail -18 "$log" | cut -c1-480; exit 1; }
-          grep -E 'BUILD SUCCEEDED|Ld .*app/' "$log" | cut -c1-360
-          test -d .nitro/build/Build/Products/Debug-iphonesimulator/ReactNitro.app

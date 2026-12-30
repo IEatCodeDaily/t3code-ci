@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { parseIrohUrl } from "@t3tools/shared/irohUrl";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -13,7 +14,11 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
+import {
+  connectExpectedPairingUrl,
+  connectPairingUrl,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -57,6 +62,7 @@ export function AddEnvironmentScreen() {
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   const [link, setLink] = useState("");
+  const [linkKey, setLinkKey] = useState(0);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -64,7 +70,8 @@ export function AddEnvironmentScreen() {
   const [cameraGranted, setCameraGranted] = useState(() => cameraPermission() === "granted");
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const loaded = useAtomValue(cloudAccountLoadedAtom);
-  const showSignIn = !signedIn && params?.mode !== "direct";
+  const routeFor = params?.routeFor;
+  const showSignIn = !signedIn && params?.mode !== "direct" && routeFor === undefined;
   const signInFirst = showSignIn && !linkedPairingUrl;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
@@ -75,21 +82,40 @@ export function AddEnvironmentScreen() {
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
+  // The link field must not show one machine while Add connects to another.
+  const clearLink = () => {
+    if (link === "") return;
+    setLink("");
+    setLinkKey((key) => key + 1);
+  };
   // A second link over the open form replaces its params; refill from it.
   if (linkedPairingUrl !== prefilledFrom) {
     setPrefilledFrom(linkedPairingUrl);
     if (linkedPairingUrl !== "") {
       fill(parsePairingUrl(linkedPairingUrl));
+      clearLink();
       setError(null);
     }
   }
 
-  const onHostChange = (value: string) => {
-    // Split a pasted link only: refilling remounts the fields, which would end typing mid-link.
-    const pasted = value.length - host.length > 1;
+  // A pasted pairing link fills both fields, whichever one it lands in. Split a pasted link only:
+  // refilling remounts the fields, which would end typing mid-link.
+  const fillFromPastedLink = (value: string, previous: string): boolean => {
+    if (value.length - previous.length <= 1) return false;
     const pairing = parsePairingUrl(value);
-    if (pasted && pairing.code) fill(pairing);
-    else setHost(value);
+    if (!pairing.code) return false;
+    fill(pairing);
+    clearLink();
+    return true;
+  };
+
+  const onHostChange = (value: string) => {
+    if (!fillFromPastedLink(value, host)) {
+      // An earlier link's code belongs to another machine. Once it is gone, typing is not interrupted.
+      if (code !== "" && parseIrohUrl(value) !== null) fill(parsePairingUrl(value));
+      else setHost(value);
+      clearLink();
+    }
     setError(null);
   };
 
@@ -97,6 +123,11 @@ export function AddEnvironmentScreen() {
     // Always, so Add never connects to the machine of a link that was replaced.
     fill(parsePairingUrl(value));
     setLink(value);
+    setError(null);
+  };
+
+  const onCodeChange = (value: string) => {
+    if (!fillFromPastedLink(value, code)) setCode(value);
     setError(null);
   };
 
@@ -119,6 +150,7 @@ export function AddEnvironmentScreen() {
     if (scannerPaused) return;
     try {
       fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
+      clearLink();
       setScannerPaused(true);
       setError(null);
     } catch (scanError) {
@@ -137,18 +169,24 @@ export function AddEnvironmentScreen() {
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
-      (result) => {
-        if (!mountedRef.current) return;
-        setConnecting(false);
-        if (result._tag !== "Success") {
-          setError(firstError(result.cause));
-          return;
-        }
-        if (!navigation.isFocused()) return;
-        navigation.goBack();
-      },
-    );
+    const pairingUrl = buildPairingUrl(host, code);
+    const paired =
+      routeFor === undefined
+        ? runAtomCommand(appAtomRegistry, connectPairingUrl, pairingUrl)
+        : runAtomCommand(appAtomRegistry, connectExpectedPairingUrl, {
+            pairingUrl,
+            expectedEnvironmentId: routeFor,
+          });
+    void paired.then((result) => {
+      if (!mountedRef.current) return;
+      setConnecting(false);
+      if (result._tag !== "Success") {
+        setError(firstError(result.cause));
+        return;
+      }
+      if (!navigation.isFocused()) return;
+      navigation.goBack();
+    });
   };
 
   const cameraActive = cameraGranted && !scannerPaused;
@@ -188,7 +226,9 @@ export function AddEnvironmentScreen() {
               id: "add",
               title: connecting
                 ? m(msg({ context: "connection status" })`Connecting`)
-                : m(msg("Add environment")),
+                : routeFor === undefined
+                  ? m(msg("Add environment"))
+                  : m(msg("Add route")),
               systemImage: "checkmark",
             },
           ],
@@ -295,10 +335,7 @@ export function AddEnvironmentScreen() {
               label={m(msg({ context: "pairing code field" })`Code`)}
               placeholder={m(msg("Pairing code"))}
               defaultValue={code}
-              onChange={(value) => {
-                setCode(value);
-                setError(null);
-              }}
+              onChange={onCodeChange}
             />
           </View>
           <Text
@@ -335,7 +372,7 @@ export function AddEnvironmentScreen() {
             }}
           >
             <FieldRow
-              key="iroh-link"
+              key={`iroh-link:${linkKey}`}
               label={m(msg("Link"))}
               placeholder={m(msg("Paste the iroh tunnel link"))}
               defaultValue={link}
@@ -353,7 +390,7 @@ export function AddEnvironmentScreen() {
           </Text>
         </View>
 
-        {signedIn ? <T3ConnectSection key="connect" /> : null}
+        {signedIn && routeFor === undefined ? <T3ConnectSection key="connect" /> : null}
         {!signInFirst ? signIn : null}
       </ScrollPage>
     </View>
@@ -372,7 +409,7 @@ function T3ConnectSection() {
       <Text fontSize={14} fontWeight="medium" color={theme.secondary} layout={{ paddingLeft: 16 }}>
         {m(msg("Or use the managed relay"))}
       </Text>
-      <CloudEnvironmentRows connected={cloud} showHeader={false} />
+      <CloudEnvironmentRows connected={cloud} />
     </View>
   );
 }
