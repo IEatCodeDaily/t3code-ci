@@ -14,6 +14,7 @@ import {
   ConnectionTransientError,
   Connectivity,
   mapRemoteEnvironmentError,
+  openIroh,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
@@ -246,17 +247,7 @@ export function makeIrohGateway(bridge: DesktopBridge | undefined) {
   if (resolveIroh === undefined) return null;
   return {
     resolve: Effect.fn("web.connectionPlatform.iroh.resolve")(function* (irohUrl: string) {
-      const result = yield* Effect.tryPromise(() => resolveIroh(irohUrl)).pipe(
-        Effect.tapError(({ cause }) =>
-          Effect.logWarning("Could not open an iroh connection.", { cause }),
-        ),
-        Effect.mapError(
-          () =>
-            new ConnectionTransientError({
-              reason: "remote-unavailable",
-              ...translatableDetail(msg("Could not open an iroh connection.")),
-            }),
-        ),
+      const result = yield* openIroh(() => resolveIroh(irohUrl)).pipe(
         Effect.timeoutOption(IROH_RESOLVE_TIMEOUT),
       );
       if (Option.isNone(result)) {

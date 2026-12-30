@@ -2,7 +2,7 @@ import { parseIrohUrl } from "@t3tools/shared/irohUrl";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 
-import { irohUnavailableError } from "./connection/errors.ts";
+import { irohUnavailableError, openIroh } from "./connection/errors.ts";
 import { ConnectionBlockedError, ConnectionTransientError } from "./connection/model.ts";
 import { translatableDetail } from "./errors/translatable.ts";
 
@@ -30,19 +30,9 @@ export function makeMobileIrohGateway(native: NativeIroh | null, localHost: stri
       const address = parseIrohUrl(url);
       if (!address) return yield* invalidAddress();
       // Native start checks the existing listener by endpoint id on every resolve. Never cache a port.
-      const port = yield* Effect.tryPromise(() =>
+      const port = yield* openIroh(() =>
         native.start(address.endpointId, address.relayUrl ?? "", []),
       ).pipe(
-        Effect.tapError(({ cause }) =>
-          Effect.logWarning("Could not open an iroh connection.", { cause }),
-        ),
-        Effect.mapError(
-          () =>
-            new ConnectionTransientError({
-              reason: "remote-unavailable",
-              ...translatableDetail(msg("Could not open an iroh connection.")),
-            }),
-        ),
         Effect.timeoutOrElse({
           duration: "10 seconds",
           orElse: () =>
