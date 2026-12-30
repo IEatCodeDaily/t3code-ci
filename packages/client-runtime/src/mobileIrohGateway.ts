@@ -34,7 +34,9 @@ export function makeMobileIrohGateway(native: NativeIroh | null, localHost: stri
         try: () => native.start(address.endpointId, address.relayUrl ?? "", []),
         catch: (cause) => cause,
       }).pipe(
-        Effect.tapError((cause) => Effect.logWarning("Could not open an iroh connection.", { cause })),
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not open an iroh connection.", { cause }),
+        ),
         Effect.mapError(
           () =>
             new ConnectionTransientError({

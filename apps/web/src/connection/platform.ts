@@ -250,7 +250,9 @@ export function makeIrohGateway(bridge: DesktopBridge | undefined) {
         try: () => resolveIroh(irohUrl),
         catch: (cause) => cause,
       }).pipe(
-        Effect.tapError((cause) => Effect.logWarning("Could not open an iroh connection.", { cause })),
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not open an iroh connection.", { cause }),
+        ),
         Effect.mapError(
           () =>
             new ConnectionTransientError({

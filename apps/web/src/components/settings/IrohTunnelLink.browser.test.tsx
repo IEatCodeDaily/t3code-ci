@@ -4,6 +4,9 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import "~/index.css";
 
 const mocks = vi.hoisted(() => ({
   snapshot: null as AuthAccessSnapshot | null,
@@ -43,7 +46,10 @@ import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { IrohTunnelLinks } from "./IrohTunnelLink";
 
 const access = (...ids: ReadonlyArray<string>) =>
-  ({ pairingLinks: ids.map((id) => ({ id })), clientSessions: [] }) as unknown as AuthAccessSnapshot;
+  ({
+    pairingLinks: ids.map((id) => ({ id })),
+    clientSessions: [],
+  }) as unknown as AuthAccessSnapshot;
 
 it("stops offering a link once another machine has used it", async () => {
   mocks.snapshot = access();
@@ -57,23 +63,23 @@ it("stops offering a link once another machine has used it", async () => {
       directEndpoints: [{ kind: "iroh", httpBaseUrl: `iroh://${"ab".repeat(32)}/` }],
     },
   } as unknown as AccessSettingsEnvironment;
-  await using screen = await render(
+  await using _screen = await render(
     <AppAtomRegistryProvider>
       <IrohTunnelLinks environments={[entry]} />
     </AppAtomRegistryProvider>,
   );
-  const copy = screen.getByRole("button", { name: "Copy link" });
+  const copy = page.getByRole("button", { name: "Copy link" });
 
-  await screen.getByRole("button", { name: "Show link" }).click();
+  await page.getByRole("button", { name: "Show link" }).click();
   // The list from before the link was made does not name it, and must not end it.
   await expect.element(copy).toBeVisible();
 
   mocks.snapshot = access();
   await expect
-    .element(screen.getByText("This pairing link has been used, revoked, or has expired."))
+    .element(page.getByText("This pairing link has been used, revoked, or has expired."))
     .toBeVisible();
   await expect.element(copy).not.toBeInTheDocument();
 
-  await screen.getByRole("button", { name: "New link" }).click();
+  await page.getByRole("button", { name: "New link" }).click();
   await expect.element(copy).toBeVisible();
 });
