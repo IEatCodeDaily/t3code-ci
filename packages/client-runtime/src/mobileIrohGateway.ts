@@ -30,11 +30,10 @@ export function makeMobileIrohGateway(native: NativeIroh | null, localHost: stri
       const address = parseIrohUrl(url);
       if (!address) return yield* invalidAddress();
       // Native start checks the existing listener by endpoint id on every resolve. Never cache a port.
-      const port = yield* Effect.tryPromise({
-        try: () => native.start(address.endpointId, address.relayUrl ?? "", []),
-        catch: (cause) => cause,
-      }).pipe(
-        Effect.tapError((cause) =>
+      const port = yield* Effect.tryPromise(() =>
+        native.start(address.endpointId, address.relayUrl ?? "", []),
+      ).pipe(
+        Effect.tapError(({ cause }) =>
           Effect.logWarning("Could not open an iroh connection.", { cause }),
         ),
         Effect.mapError(

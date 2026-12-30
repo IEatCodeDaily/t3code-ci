@@ -246,11 +246,8 @@ export function makeIrohGateway(bridge: DesktopBridge | undefined) {
   if (resolveIroh === undefined) return null;
   return {
     resolve: Effect.fn("web.connectionPlatform.iroh.resolve")(function* (irohUrl: string) {
-      const result = yield* Effect.tryPromise({
-        try: () => resolveIroh(irohUrl),
-        catch: (cause) => cause,
-      }).pipe(
-        Effect.tapError((cause) =>
+      const result = yield* Effect.tryPromise(() => resolveIroh(irohUrl)).pipe(
+        Effect.tapError(({ cause }) =>
           Effect.logWarning("Could not open an iroh connection.", { cause }),
         ),
         Effect.mapError(
