@@ -248,14 +248,18 @@ export function makeIrohGateway(bridge: DesktopBridge | undefined) {
     resolve: Effect.fn("web.connectionPlatform.iroh.resolve")(function* (irohUrl: string) {
       const result = yield* Effect.tryPromise({
         try: () => resolveIroh(irohUrl),
-        catch: (cause) =>
-          new ConnectionTransientError({
-            reason: "remote-unavailable",
-            ...translatableDetail(
-              msg`Could not open an iroh connection: ${{ cause: String(cause) }}`,
-            ),
-          }),
-      }).pipe(Effect.timeoutOption(IROH_RESOLVE_TIMEOUT));
+        catch: (cause) => cause,
+      }).pipe(
+        Effect.tapError((cause) => Effect.logWarning("Could not open an iroh connection.", { cause })),
+        Effect.mapError(
+          () =>
+            new ConnectionTransientError({
+              reason: "remote-unavailable",
+              ...translatableDetail(msg("Could not open an iroh connection.")),
+            }),
+        ),
+        Effect.timeoutOption(IROH_RESOLVE_TIMEOUT),
+      );
       if (Option.isNone(result)) {
         return yield* new ConnectionTransientError({
           reason: "timeout",
@@ -513,6 +517,9 @@ const layerCapabilities = Layer.effectContext(
     const cloudSession = ClientCapabilities.CloudSession.of({
       identity: Effect.sync(() =>
         Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
+      ),
+      signIn: Effect.suspend(
+        () => appAtomRegistry.get(managedRelaySessionAtom)?.signIn ?? Effect.succeedNone,
       ),
       clerkToken: Effect.gen(function* () {
         const m = yield* Effect.promise(() => getMessages());
