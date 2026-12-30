@@ -32,14 +32,16 @@ export function makeMobileIrohGateway(native: NativeIroh | null, localHost: stri
       // Native start checks the existing listener by endpoint id on every resolve. Never cache a port.
       const port = yield* Effect.tryPromise({
         try: () => native.start(address.endpointId, address.relayUrl ?? "", []),
-        catch: (cause) =>
-          new ConnectionTransientError({
-            reason: "remote-unavailable",
-            ...translatableDetail(
-              msg`Could not open an iroh connection: ${{ cause: String(cause) }}`,
-            ),
-          }),
+        catch: (cause) => cause,
       }).pipe(
+        Effect.tapError((cause) => Effect.logWarning("Could not open an iroh connection.", { cause })),
+        Effect.mapError(
+          () =>
+            new ConnectionTransientError({
+              reason: "remote-unavailable",
+              ...translatableDetail(msg("Could not open an iroh connection.")),
+            }),
+        ),
         Effect.timeoutOrElse({
           duration: "10 seconds",
           orElse: () =>

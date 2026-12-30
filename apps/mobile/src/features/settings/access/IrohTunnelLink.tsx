@@ -5,16 +5,19 @@ import {
 } from "@t3tools/client-runtime/access-settings";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  createdPairingLinkEnded,
   delegatableScopes,
   pairingScopePreset,
   resolveDirectPairingUrl,
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
+import { rereadAuthAccess } from "@t3tools/client-runtime/state/auth";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { AuthAccessSnapshot } from "@t3tools/contracts/auth";
 import * as DateTime from "effect/DateTime";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -27,6 +30,7 @@ import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListSection } from "../../../components/ui/ListSection";
 import { Sheet } from "../../../components/ui/Sheet";
 import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
+import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
 import { readEnvironmentScope } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -34,8 +38,10 @@ import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
 import { useEnvironmentAccess } from "./useEnvironmentAccess";
 
 interface MintedLink {
+  readonly id: string;
   readonly url: string;
   readonly expiresAt: string;
+  readonly staleSnapshot: AuthAccessSnapshot | null;
 }
 
 /** "Show link" under the Iroh tunnel switch, for each machine here whose tunnel is on. */
@@ -60,7 +66,7 @@ function IrohTunnelLink({
   const gt = useGT();
   const messages = useMessages();
   const { environmentId, label } = entry.environment;
-  const session = useEnvironmentAccess(environmentId).session;
+  const { session, canRead, snapshot } = useEnvironmentAccess(environmentId);
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
     reportFailure: false,
   });
@@ -69,7 +75,8 @@ function IrohTunnelLink({
   const [minting, setMinting] = useState(false);
   // Closing or asking again drops the answer of an earlier request.
   const latestMint = useRef(0);
-  const nowMs = useVisibleSecondClock(open && link !== null);
+  const nowMs = toServerClock(environmentId, useVisibleSecondClock(open && link !== null));
+  const ended = link !== null && createdPairingLinkEnded(link, snapshot, nowMs);
 
   // A link is minted each time it is shown, so what is pasted has its whole lifetime left.
   const mint = async () => {
@@ -85,8 +92,15 @@ function IrohTunnelLink({
     setMinting(false);
     if (result._tag === "Success") {
       setLink({
+        id: result.value.id,
         url: resolveDirectPairingUrl(irohTunnelAddress(entry.config)!, result.value.credential),
         expiresAt: DateTime.formatIso(result.value.expiresAt),
+        staleSnapshot: canRead
+          ? rereadAuthAccess(
+              appAtomRegistry,
+              authEnvironment.accessChanges({ environmentId, input: null }),
+            )
+          : null,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       Dialog.alert(
@@ -117,9 +131,10 @@ function IrohTunnelLink({
       {open ? (
         <IrohTunnelLinkSheet
           label={label}
-          link={link}
+          link={ended ? null : link}
+          ended={ended}
           minting={minting}
-          nowMs={toServerClock(environmentId, nowMs)}
+          nowMs={nowMs}
           onNewLink={() => void mint()}
           onClose={() => {
             latestMint.current += 1;
@@ -135,6 +150,7 @@ function IrohTunnelLink({
 function IrohTunnelLinkSheet(props: {
   readonly label: string;
   readonly link: MintedLink | null;
+  readonly ended: boolean;
   readonly minting: boolean;
   readonly nowMs: number;
   readonly onNewLink: () => void;
@@ -158,6 +174,10 @@ function IrohTunnelLinkSheet(props: {
             <AppActivityIndicator />
             <Text className="text-foreground-muted">{gt`Creating the link…`}</Text>
           </View>
+        ) : props.ended ? (
+          <Text className="text-foreground-muted">
+            {gt`This pairing link has been used, revoked, or has expired.`}
+          </Text>
         ) : link === null ? null : (
           <View className="gap-1">
             <Text textRole="footnote" className="font-t3-medium">

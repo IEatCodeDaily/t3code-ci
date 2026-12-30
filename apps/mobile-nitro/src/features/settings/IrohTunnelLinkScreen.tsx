@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { irohTunnelAddress } from "@t3tools/client-runtime/access-settings";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  createdPairingLinkEnded,
   delegatableScopes,
   pairingLinkUnavailableMessage,
   pairingScopePreset,
@@ -9,11 +10,13 @@ import {
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
+import { rereadAuthAccess } from "@t3tools/client-runtime/state/auth";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { AuthAccessSnapshot } from "@t3tools/contracts/auth";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -53,10 +56,12 @@ export function IrohTunnelLinkScreen() {
   const unavailable =
     pairingLinkUnavailableMessage(access, m) ??
     (address === null ? m(msg("Not available on this environment")) : null);
-  const [link, setLink] = useState<{ readonly url: string; readonly expiresAt: string } | null>(
-    null,
-  );
-  const shown = unavailable === null ? link : null;
+  const [link, setLink] = useState<{
+    readonly id: string;
+    readonly url: string;
+    readonly expiresAt: string;
+    readonly staleSnapshot: AuthAccessSnapshot | null;
+  } | null>(null);
   const [minting, setMinting] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -69,6 +74,10 @@ export function IrohTunnelLinkScreen() {
   const [attempt, setAttempt] = useState(0);
   // Reads 0 while the sheet is covered, when nothing shows the time left.
   const clockMs = useSecondClock(useIsFocused());
+  const ended =
+    link !== null &&
+    createdPairingLinkEnded(link, access.snapshot, toServerClock(environmentId, clockMs));
+  const shown = unavailable === null && !ended ? link : null;
 
   // Only the scopes this session holds go on the link.
   const mint = useEffectEvent(async () => {
@@ -85,10 +94,17 @@ export function IrohTunnelLinkScreen() {
     if (!mountedRef.current) return;
     setMinting(false);
     if (result._tag === "Success") {
-      const { credential, expiresAt } = result.value;
+      const { id, credential, expiresAt } = result.value;
       setLink({
+        id,
         url: resolveDirectPairingUrl(address, credential),
         expiresAt: DateTime.formatIso(expiresAt),
+        staleSnapshot: access.canRead
+          ? rereadAuthAccess(
+              appAtomRegistry,
+              authEnvironment.accessChanges({ environmentId, input: null }),
+            )
+          : null,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       alert(
@@ -116,13 +132,15 @@ export function IrohTunnelLinkScreen() {
         {m(msg("On the other machine, open T3 Code, choose Add environment, and paste this link."))}
       </Text>
       {shown === null ? (
-        unavailable === null ? (
+        unavailable !== null ? (
+          <Note>{unavailable}</Note>
+        ) : minting ? (
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Creating the link…"))}
           </Text>
-        ) : (
-          <Note>{unavailable}</Note>
-        )
+        ) : ended ? (
+          <Note>{m(msg("This pairing link has been used, revoked, or has expired."))}</Note>
+        ) : null
       ) : (
         <View layout={{ gap: 8 }}>
           {label === undefined ? null : (
