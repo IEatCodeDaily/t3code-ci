@@ -8,7 +8,10 @@ import {
   makeMobileIrohGateway,
   type NativeIroh,
 } from "@t3tools/client-runtime/mobile-iroh-gateway";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import {
+  managedRelayCredentialWakeups,
+  managedRelaySessionAtom,
+} from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import { translatableDetail } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
@@ -72,9 +75,7 @@ const layerWakeups = Wakeups.layer({
           (subscription) => Effect.sync(() => subscription.remove()),
         ).pipe(Effect.asVoid),
       ),
-      managedRelayAccountChanges(appAtomRegistry).pipe(
-        Stream.map(() => "credentials-changed" as const),
-      ),
+      managedRelayCredentialWakeups(appAtomRegistry),
       networkPathChanges,
     ],
     { concurrency: "unbounded" },

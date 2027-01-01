@@ -6,7 +6,7 @@ import {
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
 import { formatIrohUrl, irohOrigin, isIrohLocalHost, parseIrohUrl } from "@t3tools/shared/irohUrl";
-import { parseUrl } from "@t3tools/shared/url";
+import { parseUrl, readPlainHttpUrl } from "@t3tools/shared/url";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
 
@@ -107,11 +107,14 @@ export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
   return profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : null;
 }
 
+const hostnameOf = (httpBaseUrl: string): string =>
+  readPlainHttpUrl(httpBaseUrl)?.hostname ?? new URL(httpBaseUrl).hostname;
+
 function routeHostname(route: ConnectionRoute): string | null {
   const httpBaseUrl = routeHttpBaseUrl(route);
   if (httpBaseUrl === null) return null;
   try {
-    return new URL(httpBaseUrl).hostname;
+    return hostnameOf(httpBaseUrl);
   } catch {
     return null;
   }
@@ -177,7 +180,7 @@ export function isDirectUploadConnection(
   // Its address is this device's own end of the forward.
   if (connection!.routeKind === "iroh") return false;
   try {
-    const kind = directAddressKind(new URL(connection!.httpBaseUrl).hostname, tailscalePeer);
+    const kind = directAddressKind(hostnameOf(connection!.httpBaseUrl), tailscalePeer);
     return kind === "loopback" || kind === "lan" || kind === "tailnet" || kind === "vpn";
   } catch {
     return false;
@@ -199,7 +202,7 @@ export function indirectUploadRoute(
 export function isNearbyAddress(httpBaseUrl: string): boolean {
   if (parseIrohUrl(httpBaseUrl) !== null) return false;
   try {
-    const kind = directAddressKind(new URL(httpBaseUrl).hostname);
+    const kind = directAddressKind(hostnameOf(httpBaseUrl));
     return kind === "loopback" || kind === "lan";
   } catch {
     return false;
